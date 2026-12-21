@@ -17,6 +17,10 @@ export function App() {
     theme,
     zoom,
     selectedTableId,
+    sidebarOpen,
+    setSidebarOpen,
+    propertiesOpen,
+    setPropertiesOpen,
     undo,
     redo,
     addTable,
@@ -36,7 +40,19 @@ export function App() {
     sendCursor,
   } = useCollaboration();
   const [exportModal, setExportModal] = useState<'sql' | 'mermaid' | null>(null);
-  const [aiOpen, setAiOpen] = useState(true);
+  const [aiOpen, setAiOpen] = useState(false);
+
+  const anyPanelOpen = sidebarOpen || propertiesOpen || aiOpen;
+  const handleToggleAllPanels = () => {
+    if (anyPanelOpen) {
+      setSidebarOpen(false);
+      setPropertiesOpen(false);
+      setAiOpen(false);
+    } else {
+      setSidebarOpen(true);
+      setPropertiesOpen(true);
+    }
+  };
   const [newProjectModal, setNewProjectModal] = useState<boolean>(() => {
     const hasRoom = new URLSearchParams(window.location.search).has('room');
     const hasSaved = Boolean(localStorage.getItem('sql-online-diagram-v1'));
@@ -171,6 +187,8 @@ export function App() {
           remotePeers={peers}
           myUserId={identity.userId}
           onCursorMove={(x, y) => sendCursor(x, y, selectedTableId)}
+          anyPanelOpen={anyPanelOpen}
+          onToggleAllPanels={handleToggleAllPanels}
         />
         <PropertiesPanel />
         <AiAssistantPanel open={aiOpen} onClose={() => setAiOpen(false)} />

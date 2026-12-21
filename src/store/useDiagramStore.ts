@@ -429,7 +429,7 @@ export function normalizeDiagramRelationships(schema: DiagramSchema): DiagramSch
     }
   }
 
-  // Limpiar columnas huérfanas de antiguas FKs (ej. Producto_id / ConfigPrecio_id no nulas sin relación)
+  // Limpiar relaciones y columnas huérfanas / auto-nombradas inválidas (ej. Factura_id en Factura y Semana, Producto_id, ConfigPrecio_id, Venta_id)
   const tableNamePatterns = new Set<string>();
   for (const t of nextTables) {
     const lower = t.name.trim().toLowerCase();
@@ -438,17 +438,52 @@ export function normalizeDiagramRelationships(schema: DiagramSchema): DiagramSch
       tableNamePatterns.add(`${lower.replace(/s$/i, '')}_id`);
     }
   }
+
+  // Detectar relaciones no-recursivas cuya columna FK es erróneamente `<nombreDeLaPropiaTabla>_id`
+  // (ej. Semana -> Factura apuntando a Factura_id dentro de Semana y de Factura)
+  const badRelIds = new Set<string>();
+  for (const rel of nextRels) {
+    if (rel.primaryTableId === rel.foreignTableId) continue;
+    const fkInfo = getRelationshipFkInfo(rel);
+    if (!fkInfo) continue;
+    const refTable = nextTables.find((t) => t.id === fkInfo.refTableId);
+    const fkTable = nextTables.find((t) => t.id === fkInfo.fkTableId);
+    if (!refTable || !fkTable) continue;
+    const fkCol = fkTable.columns.find((c) => c.id === fkInfo.fkColumnId);
+    const refCol = refTable.columns.find((c) => c.id === fkInfo.refColumnId);
+    const selfIdPattern = `${fkTable.name.trim().toLowerCase()}_id`;
+    if (
+      fkCol &&
+      !fkCol.primary &&
+      fkCol.name.trim().toLowerCase() === selfIdPattern &&
+      refCol &&
+      !refCol.primary &&
+      refCol.name.trim().toLowerCase() === selfIdPattern
+    ) {
+      badRelIds.add(rel.id);
+    }
+  }
+  if (badRelIds.size > 0) {
+    nextRels = nextRels.filter((r) => !badRelIds.has(r.id));
+    changed = true;
+  }
+
   for (const t of nextTables) {
+    const selfIdPattern = `${t.name.trim().toLowerCase()}_id`;
     const filtered = t.columns.filter((c) => {
-      if (c.primary || c.nullable) return true;
+      if (c.primary) return true;
       const cLower = c.name.trim().toLowerCase();
-      if (!tableNamePatterns.has(cLower)) return true;
       const usedInRel = nextRels.some(
         (r) =>
           (r.primaryTableId === t.id && r.primaryColumnId === c.id) ||
           (r.foreignTableId === t.id && r.foreignColumnId === c.id)
       );
-      return usedInRel;
+      if (usedInRel) return true;
+      // Si es una columna huérfana con patrón `<tabla>_id` (incluida la propia tabla), eliminarla
+      if (cLower === selfIdPattern || tableNamePatterns.has(cLower)) {
+        return false;
+      }
+      return true;
     });
     if (filtered.length !== t.columns.length) {
       t.columns = filtered;

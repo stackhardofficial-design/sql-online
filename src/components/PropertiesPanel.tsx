@@ -6,6 +6,7 @@ import {
   Plus,
   Key,
   SlidersHorizontal,
+  X,
 } from 'lucide-react';
 import { useDiagramStore } from '../store/useDiagramStore';
 import { DIALECT_TYPES, findForeignKeyInfo } from '../utils/sqlGenerator';
@@ -26,6 +27,7 @@ export const PropertiesPanel: React.FC = () => {
   const {
     schema,
     propertiesOpen,
+    setPropertiesOpen,
     selectedTableId,
     selectedRelId,
     updateTable,
@@ -81,9 +83,19 @@ export const PropertiesPanel: React.FC = () => {
           <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
           Properties
         </span>
-        <span className="text-[10px] font-normal text-slate-500">
-          {selectedRel ? 'Connector' : selectedTable ? 'Table' : 'Diagram'}
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span className="text-[10px] font-normal text-slate-500">
+            {selectedRel ? 'Connector' : selectedTable ? 'Table' : 'Diagram'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setPropertiesOpen(false)}
+            title="Cerrar Properties"
+            className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto text-xs">

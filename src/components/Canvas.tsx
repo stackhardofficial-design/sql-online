@@ -373,6 +373,8 @@ interface CanvasProps {
   remotePeers?: PeerInfo[];
   myUserId?: string;
   onCursorMove?: (x: number, y: number) => void;
+  anyPanelOpen?: boolean;
+  onToggleAllPanels?: () => void;
 }
 
 export const Canvas: React.FC<CanvasProps> = ({
@@ -381,6 +383,8 @@ export const Canvas: React.FC<CanvasProps> = ({
   remotePeers = [],
   myUserId,
   onCursorMove,
+  anyPanelOpen = true,
+  onToggleAllPanels,
 }) => {
   const {
     schema,
@@ -877,12 +881,23 @@ export const Canvas: React.FC<CanvasProps> = ({
             <span>[{schema.dialect}] {schema.name}</span>
           </div>
         </div>
-        <button
-          onClick={() => setPropertiesOpen(!propertiesOpen)}
-          className="text-[11px] text-slate-600 dark:text-slate-300 hover:text-blue-600 px-2 py-0.5 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
-        >
-          {propertiesOpen ? 'Ocultar Properties' : 'Mostrar Properties'}
-        </button>
+        <div className="flex items-center gap-1.5">
+          {onToggleAllPanels && (
+            <button
+              onClick={onToggleAllPanels}
+              className="text-[11px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 px-2.5 py-0.5 rounded hover:bg-blue-100 dark:hover:bg-blue-900/60 cursor-pointer"
+              title="Cerrar o abrir todos los paneles laterales de un clic"
+            >
+              {anyPanelOpen ? 'Cerrar paneles' : 'Abrir paneles'}
+            </button>
+          )}
+          <button
+            onClick={() => setPropertiesOpen(!propertiesOpen)}
+            className="text-[11px] text-slate-600 dark:text-slate-300 hover:text-blue-600 px-2 py-0.5 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            {propertiesOpen ? 'Ocultar Properties' : 'Mostrar Properties'}
+          </button>
+        </div>
       </div>
       {/* Mundo transformado */}
       <div

@@ -13,6 +13,7 @@ import {
   ArrowLeftRight,
   Eye,
   EyeOff,
+  X,
 } from 'lucide-react';
 import { type SidebarTab, useDiagramStore } from '../store/useDiagramStore';
 import { TypeCombobox } from './TypeCombobox';
@@ -40,6 +41,7 @@ export const Sidebar: React.FC = () => {
   const {
     schema,
     sidebarOpen,
+    setSidebarOpen,
     sidebarTab,
     setSidebarTab,
     sidebarMode,
@@ -130,9 +132,19 @@ export const Sidebar: React.FC = () => {
       />
       <div className="px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950/60 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
         <span>Project Browser</span>
-        <span className="font-mono text-[10px] font-normal text-slate-400">
-          {schema.dialect.toUpperCase()}
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span className="font-mono text-[10px] font-normal text-slate-400">
+            {schema.dialect.toUpperCase()}
+          </span>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            title="Cerrar Project Browser"
+            className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
       {/* Pestañas superiores */}
       <div className="flex items-center overflow-x-auto border-b border-slate-200 dark:border-slate-800 px-2 pt-1.5 gap-1 shrink-0">
