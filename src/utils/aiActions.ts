@@ -92,6 +92,65 @@ export type AiAction =
   | { type: 'set_diagram_name'; name: string }
   | { type: 'auto_arrange' };
 
+const SIZED_SET = new Set([
+  'VARCHAR',
+  'CHAR',
+  'DECIMAL',
+  'NUMERIC',
+  'STRING',
+  'BIT',
+  'VARBIT',
+  'BINARY',
+  'VARBINARY',
+]);
+
+function sanitizeSqlTypeAndSize(
+  rawType: unknown,
+  rawSize: unknown
+): { type?: string; size?: string; primary?: boolean; autoIncrement?: boolean } {
+  const out: { type?: string; size?: string; primary?: boolean; autoIncrement?: boolean } = {};
+  if (typeof rawType === 'string' && rawType.trim()) {
+    let t = rawType.trim();
+    if (/\bPRIMARY\s+KEY\b/i.test(t)) {
+      out.primary = true;
+      t = t.replace(/\bPRIMARY\s+KEY\b/gi, '').trim();
+    }
+    if (/\bAUTO_?INCREMENT\b/i.test(t)) {
+      out.autoIncrement = true;
+      t = t.replace(/\bAUTO_?INCREMENT\b/gi, '').trim();
+    }
+    t = t
+      .replace(/\bNOT\s+NULL\b/gi, '')
+      .replace(/\bUNIQUE\b/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const m = t.match(/^([a-zA-Z\s]+)\s*\(([^)]+)\)$/);
+    if (m) {
+      out.type = m[1].trim().toUpperCase();
+      out.size = m[2].trim();
+    } else if (t) {
+      out.type = t.toUpperCase();
+    }
+  }
+
+  if (out.size === undefined) {
+    if (rawSize === null || rawSize === '') {
+      out.size = undefined;
+    } else if (typeof rawSize === 'number') {
+      out.size = String(rawSize);
+    } else if (typeof rawSize === 'string' && rawSize.trim()) {
+      out.size = rawSize.trim();
+    }
+  }
+
+  if (out.type && !SIZED_SET.has(out.type)) {
+    out.size = undefined;
+  }
+
+  return out;
+}
+
 function findTableByName(tables: Table[], name: string): Table | undefined {
   const clean = (name || '').trim().toLowerCase();
   if (!clean) return undefined;
@@ -218,22 +277,14 @@ export function executeAiActions(actions: AiAction[]): string[] {
         if (rawPatch.defaultValue === undefined && action.defaultValue !== undefined)
           rawPatch.defaultValue = action.defaultValue;
 
-        if (typeof rawPatch.type === 'string' && rawPatch.type.trim()) {
-          // Permitir "DECIMAL(10,2)" o "VARCHAR(120)" separando tipo y tamaño automáticamente
-          const m = rawPatch.type.trim().match(/^([a-zA-Z\s]+)\s*\(([^)]+)\)$/);
-          if (m) {
-            rawPatch.type = m[1].trim().toUpperCase();
-            rawPatch.size = m[2].trim();
-          } else {
-            rawPatch.type = rawPatch.type.trim().toUpperCase();
-            // Si cambia a un tipo sin tamaño (INTEGER, DATE, TIMESTAMP, BOOLEAN, etc.), limpiar size anterior
-            if (!['VARCHAR', 'CHAR', 'DECIMAL', 'NUMERIC', 'STRING', 'BIT', 'VARBIT', 'BINARY', 'VARBINARY'].includes(rawPatch.type)) {
-              rawPatch.size = undefined;
-            }
+        if (rawPatch.type !== undefined || rawPatch.size !== undefined) {
+          const cleaned = sanitizeSqlTypeAndSize(rawPatch.type, rawPatch.size);
+          if (cleaned.type) rawPatch.type = cleaned.type;
+          rawPatch.size = cleaned.size;
+          if (cleaned.primary && rawPatch.primary === undefined) rawPatch.primary = true;
+          if (cleaned.autoIncrement && rawPatch.autoIncrement === undefined) {
+            rawPatch.autoIncrement = true;
           }
-        }
-        if (typeof rawPatch.size === 'number') {
-          rawPatch.size = String(rawPatch.size);
         }
 
         const beforeSnapshot = JSON.stringify(col);
