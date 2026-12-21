@@ -701,11 +701,87 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
           }
           const sortedLevels = Array.from(layers.keys()).sort((a, b) => a - b);
 
-          // 4. Ordenar dentro de cada columna con baricentro (4 pasadas ida/vuelta) para minimizar cruces
+          // 4. Ordenar dentro de cada columna minimizando cruces de aristas exactos + distancia vertical
           const rank = new Map<string, number>();
+          const applyOrder = (lvl: number, order: string[]) => {
+            layers.set(lvl, order);
+            order.forEach((id, idx) => rank.set(id, idx));
+          };
           for (const lvl of sortedLevels) {
-            layers.get(lvl)!.forEach((id, idx) => rank.set(id, idx));
+            applyOrder(lvl, layers.get(lvl)!);
           }
+
+          const countCrossingsBetween = (leftIds: string[], rightIds: string[]): number => {
+            const rIdx = new Map<string, number>();
+            rightIds.forEach((id, i) => rIdx.set(id, i));
+            const edges: Array<[number, number]> = [];
+            leftIds.forEach((lid, li) => {
+              for (const nb of outAdj.get(lid) || []) {
+                const ri = rIdx.get(nb);
+                if (ri !== undefined) edges.push([li, ri]);
+              }
+            });
+            let crossings = 0;
+            for (let i = 0; i < edges.length; i++) {
+              for (let j = i + 1; j < edges.length; j++) {
+                const [l1, r1] = edges[i];
+                const [l2, r2] = edges[j];
+                if ((l1 < l2 && r1 > r2) || (l1 > l2 && r1 < r2)) crossings++;
+              }
+            }
+            return crossings;
+          };
+
+          const computeScoreForLevel = (lvlIdx: number, candidate: string[]): number => {
+            const lvl = sortedLevels[lvlIdx];
+            const prevGroup = lvlIdx > 0 ? layers.get(sortedLevels[lvlIdx - 1])! : null;
+            const nextGroup =
+              lvlIdx < sortedLevels.length - 1 ? layers.get(sortedLevels[lvlIdx + 1])! : null;
+
+            let crossings = 0;
+            let dist = 0;
+            const cIdx = new Map<string, number>();
+            candidate.forEach((id, i) => cIdx.set(id, i));
+
+            if (prevGroup) {
+              crossings += countCrossingsBetween(prevGroup, candidate);
+              const pLen = Math.max(1, prevGroup.length - 1);
+              const cLen = Math.max(1, candidate.length - 1);
+              prevGroup.forEach((pid, pi) => {
+                for (const nb of outAdj.get(pid) || []) {
+                  const ci = cIdx.get(nb);
+                  if (ci !== undefined) dist += Math.abs(pi / pLen - ci / cLen);
+                }
+              });
+            }
+            if (nextGroup) {
+              crossings += countCrossingsBetween(candidate, nextGroup);
+              const nLen = Math.max(1, nextGroup.length - 1);
+              const cLen = Math.max(1, candidate.length - 1);
+              const nIdx = new Map<string, number>();
+              nextGroup.forEach((nid, i) => nIdx.set(nid, i));
+              candidate.forEach((cid, ci) => {
+                for (const nb of outAdj.get(cid) || []) {
+                  const ni = nIdx.get(nb);
+                  if (ni !== undefined) dist += Math.abs(ci / cLen - ni / nLen);
+                }
+              });
+            }
+
+            // Penalizar fuerte cualquier cruce; desempatar por menor distancia vertical
+            void lvl;
+            return crossings * 1000 + dist;
+          };
+
+          const permute = (arr: string[]): string[][] => {
+            if (arr.length <= 1) return [arr];
+            const res: string[][] = [];
+            for (let i = 0; i < arr.length; i++) {
+              const rest = [...arr.slice(0, i), ...arr.slice(i + 1)];
+              for (const p of permute(rest)) res.push([arr[i], ...p]);
+            }
+            return res;
+          };
 
           const sortByNeighbors = (group: string[], getNeighbors: (id: string) => string[]) => {
             group.sort((a, b) => {
@@ -723,17 +799,46 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
             group.forEach((id, idx) => rank.set(id, idx));
           };
 
-          for (let pass = 0; pass < 4; pass++) {
-            for (const lvl of sortedLevels) {
-              sortByNeighbors(layers.get(lvl)!, (id) => Array.from(inAdj.get(id) || []));
+          for (let pass = 0; pass < 5; pass++) {
+            for (let i = 0; i < sortedLevels.length; i++) {
+              const lvl = sortedLevels[i];
+              const group = layers.get(lvl)!;
+              if (group.length >= 2 && group.length <= 6) {
+                let best = group;
+                let bestScore = computeScoreForLevel(i, group);
+                for (const cand of permute(group)) {
+                  const sc = computeScoreForLevel(i, cand);
+                  if (sc < bestScore) {
+                    bestScore = sc;
+                    best = cand;
+                  }
+                }
+                applyOrder(lvl, best);
+              } else {
+                sortByNeighbors(group, (id) => Array.from(inAdj.get(id) || []));
+              }
             }
             for (let i = sortedLevels.length - 1; i >= 0; i--) {
               const lvl = sortedLevels[i];
-              sortByNeighbors(layers.get(lvl)!, (id) => Array.from(outAdj.get(id) || []));
+              const group = layers.get(lvl)!;
+              if (group.length >= 2 && group.length <= 6) {
+                let best = group;
+                let bestScore = computeScoreForLevel(i, group);
+                for (const cand of permute(group)) {
+                  const sc = computeScoreForLevel(i, cand);
+                  if (sc < bestScore) {
+                    bestScore = sc;
+                    best = cand;
+                  }
+                }
+                applyOrder(lvl, best);
+              } else {
+                sortByNeighbors(group, (id) => Array.from(outAdj.get(id) || []));
+              }
             }
           }
 
-          // 5. Calcular ancho dinámico de separación entre columnas según densidad de relaciones
+          // 5. Calcular ancho dinámico y centrar verticalmente cada columna
           const layerHeights = new Map<number, number>();
           let maxLayerHeight = 0;
           for (const lvl of sortedLevels) {
@@ -750,7 +855,6 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
             const lvl = sortedLevels[i];
             const group = layers.get(lvl)!;
             const totalH = layerHeights.get(lvl) ?? 0;
-            // Centrar verticalmente cada columna respecto a la más alta
             let curY = baseY + Math.round((maxLayerHeight - totalH) / 2);
 
             for (const id of group) {
@@ -762,7 +866,6 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
               curY += getH(t) + ROW_GAP;
             }
 
-            // Gap extra si salen muchas aristas hacia el siguiente nivel
             const nextLvlSet = new Set(layers.get(sortedLevels[i + 1]) || []);
             let edgesToNext = 0;
             for (const id of group) {
@@ -770,7 +873,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
                 if (nextLvlSet.has(nb)) edgesToNext++;
               }
             }
-            const colGap = Math.max(150, 120 + edgesToNext * 18);
+            const colGap = Math.max(176, 136 + edgesToNext * 20);
             curX += TABLE_W + colGap;
           }
 

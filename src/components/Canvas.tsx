@@ -134,11 +134,20 @@ function buildOrthogonalPath(
   start: { x: number; y: number; side: AnchorSide },
   end: { x: number; y: number; side: AnchorSide },
   offset?: { x: number; y: number },
-  laneShift = 0
+  laneShift = 0,
+  obstacles: Array<{ x: number; y: number; w: number; h: number }> = []
 ): { d: string; midX: number; midY: number } {
   const ox = offset?.x ?? 0;
   const oy = offset?.y ?? 0;
-  const stub = 26 + Math.abs(laneShift) * 0.4;
+  const stub = 28 + Math.abs(laneShift) * 0.35;
+
+  const horizHitsObstacle = (x1: number, x2: number, y: number) => {
+    const lo = Math.min(x1, x2);
+    const hi = Math.max(x1, x2);
+    return obstacles.filter(
+      (o) => y >= o.y - 12 && y <= o.y + o.h + 12 && hi >= o.x - 8 && lo <= o.x + o.w + 8
+    );
+  };
 
   const sHoriz = start.side === 'left' || start.side === 'right';
   const eHoriz = end.side === 'left' || end.side === 'right';
@@ -175,6 +184,26 @@ function buildOrthogonalPath(
     const facingLeft = start.side === 'left' && end.side === 'right' && end.x < start.x - 4;
 
     if (facingRight || facingLeft) {
+      // Si el tramo recto horizontal choca contra alguna tabla intermedia, rodearla limpiamente por arriba o por abajo
+      if (Math.abs(oy) < 4 && obstacles.length > 0) {
+        const sOut = start.side === 'right' ? start.x + 30 : start.x - 30;
+        const eIn = end.side === 'left' ? end.x - 30 : end.x + 30;
+        const blockers = [
+          ...horizHitsObstacle(sOut, eIn, start.y),
+          ...horizHitsObstacle(sOut, eIn, end.y),
+        ];
+        if (blockers.length > 0) {
+          const minTop = Math.min(...blockers.map((b) => b.y));
+          const maxBot = Math.max(...blockers.map((b) => b.y + b.h));
+          const avgY = (start.y + end.y) / 2;
+          const detourTop = minTop - 38 - Math.abs(laneShift);
+          const detourBot = maxBot + 38 + Math.abs(laneShift);
+          const channelY =
+            Math.abs(avgY - detourTop) <= Math.abs(detourBot - avgY) ? detourTop : detourBot;
+          const d = `M ${start.x} ${start.y} L ${sOut} ${start.y} L ${sOut} ${channelY} L ${eIn} ${channelY} L ${eIn} ${end.y} L ${end.x} ${end.y}`;
+          return { d, midX: (sOut + eIn) / 2, midY: channelY };
+        }
+      }
       const gap = Math.abs(end.x - start.x);
       const safeShift = gap > 30 ? laneShift : 0;
       if (Math.abs(oy) >= 4) {
@@ -967,13 +996,16 @@ export const Canvas: React.FC<CanvasProps> = ({
             }
 
             const distributedOffset = new Map<string, number>();
-            for (const entries of portGroups.values()) {
+            for (const [gKey, entries] of portGroups.entries()) {
               if (entries.length <= 1) continue;
               entries.sort((a, b) => a.sortCoord - b.sortCoord || a.key.localeCompare(b.key));
               const n = entries.length;
+              const isHorizEdge = gKey.endsWith(':top') || gKey.endsWith(':bottom');
+              const pad = isHorizEdge ? 0.16 : 0.22;
+              const span = 1 - pad * 2;
               entries.forEach((entry, idx) => {
-                // Repartir uniformemente entre 18% y 82% del borde de la tabla
-                const t = 0.18 + (idx / (n - 1)) * 0.64;
+                // Repartir uniformemente a lo largo del borde sin tocar las esquinas
+                const t = pad + (idx / (n - 1)) * span;
                 distributedOffset.set(entry.key, t);
               });
             }
@@ -997,24 +1029,27 @@ export const Canvas: React.FC<CanvasProps> = ({
                 endSide
               );
 
-              // Separar carriles si hay varias relaciones compartiendo tablas para que no se pisen
-              const siblings = prepared.filter(
-                (x) =>
-                  (x.rel.primaryTableId === rel.primaryTableId &&
-                    x.rel.foreignTableId === rel.foreignTableId) ||
-                  (x.rel.primaryTableId === rel.foreignTableId &&
-                    x.rel.foreignTableId === rel.primaryTableId) ||
-                  x.rel.foreignTableId === rel.foreignTableId
-              );
+              // Separar carriles ordenados por dirección vertical para evitar cruces en el mismo canal
+              const siblings = prepared
+                .filter(
+                  (x) =>
+                    x.rel.primaryTableId === rel.primaryTableId &&
+                    x.rel.foreignTableId === rel.foreignTableId
+                )
+                .sort((a, b) => a.rel.id.localeCompare(b.rel.id));
               const laneIdx = siblings.findIndex((x) => x.rel.id === rel.id);
               const laneShift =
                 siblings.length > 1
-                  ? (laneIdx - (siblings.length - 1) / 2) * 18
-                  : ((relIndex % 3) - 1) * 6;
+                  ? (laneIdx - (siblings.length - 1) / 2) * 20
+                  : ((relIndex % 3) - 1) * 4;
+
+              const obstacles = visibleTables
+                .filter((t) => t.id !== pTable.id && t.id !== fTable.id)
+                .map((t) => ({ x: t.x, y: t.y, w: TABLE_WIDTH, h: getTableHeight(t) }));
 
               const { d: pathD, midX, midY } = isSelf
                 ? buildSelfLoopPath(pTable, start, end, rel.controlOffset, laneShift)
-                : buildOrthogonalPath(start, end, rel.controlOffset, laneShift);
+                : buildOrthogonalPath(start, end, rel.controlOffset, laneShift, obstacles);
 
             const isSelected = selectedRelId === rel.id;
             const strokeColor = isSelected ? '#2563eb' : rel.color || '#475569';
