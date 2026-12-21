@@ -97,6 +97,23 @@ export const BatchRelationshipModal: React.FC<BatchRelationshipModalProps> = ({
             { onDelete: cfg.onDelete, onUpdate: 'CASCADE' }
           );
         }
+      } else if (cfg.cardinality === 'one_to_one') {
+        const targetPkCol =
+          targetTable.columns.find((c) => c.primary && !(isSelf && c.id === sourcePkCol.id)) ||
+          targetTable.columns.find((c) => !(isSelf && c.id === sourcePkCol.id));
+        if (targetPkCol) {
+          addRelationship(
+            sourceTable.id,
+            sourcePkCol.id,
+            targetTable.id,
+            targetPkCol.id,
+            {
+              cardinality: 'one_to_one',
+              onDelete: cfg.onDelete,
+              onUpdate: 'CASCADE',
+            }
+          );
+        }
       } else {
         const existingFk = targetTable.columns.find(
           (c) =>

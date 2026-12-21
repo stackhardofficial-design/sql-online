@@ -22,7 +22,7 @@ import {
   Scan,
 } from 'lucide-react';
 import { useDiagramStore } from '../store/useDiagramStore';
-import { SIZED_TYPES } from '../utils/sqlGenerator';
+import { findForeignKeyInfo, SIZED_TYPES } from '../utils/sqlGenerator';
 import { RelationshipModal } from './RelationshipModal';
 import { ColumnEditModal } from './ColumnEditModal';
 import type { AnchorPoint, AnchorSide, Table } from '../types/schema';
@@ -1271,16 +1271,15 @@ export const Canvas: React.FC<CanvasProps> = ({
               {!table.collapsed && (
                 <div className="divide-y divide-slate-200/70 dark:divide-slate-800">
                   {table.columns.map((col) => {
-                    const fkRel = schema.relationships.find(
-                      (r) => r.foreignTableId === table.id && r.foreignColumnId === col.id
-                    );
-                    const isFk = Boolean(fkRel);
+                    const fkInfo = findForeignKeyInfo(schema.relationships, table.id, col.id);
+                    const fkRel = fkInfo?.rel;
+                    const isFk = Boolean(fkInfo);
                     const isFkPk = col.primary && isFk;
-                    const fkTargetTable = fkRel
-                      ? schema.tables.find((t) => t.id === fkRel.primaryTableId)
+                    const fkTargetTable = fkInfo
+                      ? schema.tables.find((t) => t.id === fkInfo.refTableId)
                       : undefined;
                     const fkTargetCol = fkTargetTable?.columns.find(
-                      (c) => c.id === fkRel?.primaryColumnId
+                      (c) => c.id === fkInfo?.refColumnId
                     );
                     const typeDisplay =
                       col.size && SIZED_TYPES.has(col.type.toUpperCase())

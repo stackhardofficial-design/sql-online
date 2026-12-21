@@ -8,7 +8,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { useDiagramStore } from '../store/useDiagramStore';
-import { DIALECT_TYPES } from '../utils/sqlGenerator';
+import { DIALECT_TYPES, findForeignKeyInfo } from '../utils/sqlGenerator';
 import { TypeCombobox } from './TypeCombobox';
 import type { Cardinality, DatabaseDialect, ReferentialAction } from '../types/schema';
 
@@ -242,8 +242,8 @@ export const PropertiesPanel: React.FC = () => {
             </div>
             <div className="p-2 space-y-1.5">
               {selectedTable.columns.map((col) => {
-                const isFk = schema.relationships.some(
-                  (r) => r.foreignTableId === selectedTable.id && r.foreignColumnId === col.id
+                const isFk = Boolean(
+                  findForeignKeyInfo(schema.relationships, selectedTable.id, col.id)
                 );
                 const isFkPk = col.primary && isFk;
                 return (

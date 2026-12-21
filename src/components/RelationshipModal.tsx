@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Link2, Sparkles, Trash2 } from 'lucide-react';
 import { useDiagramStore } from '../store/useDiagramStore';
+import { findForeignKeyInfo } from '../utils/sqlGenerator';
 import type { Cardinality, ReferentialAction } from '../types/schema';
 
 interface RelationshipModalProps {
@@ -92,7 +93,7 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
   if (!fromTable || !toTable) return null;
 
   const isColFk = (tableId: string, colId: string) =>
-    schema.relationships.some((r) => r.foreignTableId === tableId && r.foreignColumnId === colId);
+    Boolean(findForeignKeyInfo(schema.relationships, tableId, colId));
 
   const formatColLabel = (tableId: string, col: (typeof fromTable.columns)[number]) => {
     const fk = isColFk(tableId, col.id);
@@ -101,6 +102,7 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
   };
 
   const isManyToMany = cardinality === 'many_to_many';
+  const isOneToOne = cardinality === 'one_to_one';
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,6 +116,14 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
           targetPkColId,
           { onDelete, onUpdate }
         );
+      } else if (isOneToOne) {
+        updateRelationship(existingRel.id, {
+          name: relName.trim() || existingRel.name,
+          primaryColumnId: primaryColId,
+          cardinality: 'one_to_one',
+          onDelete,
+          onUpdate,
+        });
       } else {
         const resolvedForeignColId =
           foreignMode === 'new' ? existingRel.foreignColumnId : foreignMode;
@@ -137,6 +147,18 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
     if (isManyToMany) {
       if (!targetPkColId) return;
       createManyToManyRelationship(fromTable.id, primaryColId, toTable.id, targetPkColId, {
+        onDelete,
+        onUpdate,
+      });
+      onClose();
+      return;
+    }
+
+    if (isOneToOne) {
+      const targetCol = targetPkColId || toTable.columns[0]?.id || '';
+      if (!targetCol) return;
+      addRelationship(fromTable.id, primaryColId, toTable.id, targetCol, {
+        cardinality: 'one_to_one',
         onDelete,
         onUpdate,
       });
@@ -246,7 +268,7 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
             </select>
           </div>
 
-          {/* Columna destino (cambia si es N:N) */}
+          {/* Columna destino (cambia si es N:N o 1:1) */}
           {isManyToMany ? (
             <>
               <div>
@@ -271,11 +293,34 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
                 <div className="text-[11px] leading-snug">
                   Se creará en automático la tabla intermedia{' '}
                   <span className="font-mono font-bold">
-                    {fromTable.name}
-                    {toTable.name}
+                    {fromTable.name}_{toTable.name}
                   </span>{' '}
-                  en medio con sus dos Foreign Keys como PK compuesta.
+                  en medio con sus dos Foreign Keys como PK compuesta (FKPK).
                 </div>
+              </div>
+            </>
+          ) : isOneToOne ? (
+            <>
+              <div>
+                <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                  Columna en <span className="font-bold">{toTable.name}</span>
+                </label>
+                <select
+                  value={targetPkColId}
+                  onChange={(e) => setTargetPkColId(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500"
+                >
+                  {toTable.columns
+                    .filter((c) => !(isRecursive && c.id === primaryColId))
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {formatColLabel(toTable.id, c)}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300">
+                Relación <strong>1 : 1</strong>: no se genera columna FK adicional (y si existía una FK de una relación anterior, se eliminará automáticamente).
               </div>
             </>
           ) : (

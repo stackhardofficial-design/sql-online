@@ -1,8 +1,62 @@
 import type {
   DatabaseDialect,
   DiagramSchema,
+  Relationship,
   SchemaProblem,
 } from '../types/schema';
+
+/**
+ * Determina si una relación requiere FK y devuelve qué tabla/columna es la FK y cuál la referenciada.
+ * - one_to_many (1:N): FK en el lado N (foreignTableId / foreignColumnId)
+ * - many_to_one (N:1): FK en el lado N (primaryTableId / primaryColumnId)
+ * - one_to_one (1:1): no genera FK
+ */
+export function getRelationshipFkInfo(rel: Relationship): {
+  fkTableId: string;
+  fkColumnId: string;
+  refTableId: string;
+  refColumnId: string;
+} | null {
+  if (rel.cardinality === 'one_to_many') {
+    return {
+      fkTableId: rel.foreignTableId,
+      fkColumnId: rel.foreignColumnId,
+      refTableId: rel.primaryTableId,
+      refColumnId: rel.primaryColumnId,
+    };
+  }
+  if (rel.cardinality === 'many_to_one') {
+    return {
+      fkTableId: rel.primaryTableId,
+      fkColumnId: rel.primaryColumnId,
+      refTableId: rel.foreignTableId,
+      refColumnId: rel.foreignColumnId,
+    };
+  }
+  return null;
+}
+
+export function findForeignKeyInfo(
+  relationships: Relationship[],
+  tableId: string,
+  colId: string
+): {
+  rel: Relationship;
+  refTableId: string;
+  refColumnId: string;
+} | null {
+  for (const rel of relationships) {
+    const info = getRelationshipFkInfo(rel);
+    if (info && info.fkTableId === tableId && info.fkColumnId === colId) {
+      return {
+        rel,
+        refTableId: info.refTableId,
+        refColumnId: info.refColumnId,
+      };
+    }
+  }
+  return null;
+}
 
 const PG_TYPES = [
   'BIGINT',
@@ -198,13 +252,14 @@ export function generateSQL(schema: DiagramSchema): string {
       colDefs.push(`  PRIMARY KEY (${pkCols.join(', ')})`);
     }
 
-    // En SQLite las FK van inline en CREATE TABLE
+    // En SQLite las FK van inline en CREATE TABLE (solo relaciones con condición de FK)
     if (dialect === 'sqlite') {
-      const tableRels = relationships.filter((r) => r.foreignTableId === table.id);
-      for (const rel of tableRels) {
-        const pTable = tables.find((t) => t.id === rel.primaryTableId);
-        const pCol = pTable?.columns.find((c) => c.id === rel.primaryColumnId);
-        const fCol = table.columns.find((c) => c.id === rel.foreignColumnId);
+      for (const rel of relationships) {
+        const fkInfo = getRelationshipFkInfo(rel);
+        if (!fkInfo || fkInfo.fkTableId !== table.id) continue;
+        const pTable = tables.find((t) => t.id === fkInfo.refTableId);
+        const pCol = pTable?.columns.find((c) => c.id === fkInfo.refColumnId);
+        const fCol = table.columns.find((c) => c.id === fkInfo.fkColumnId);
         if (pTable && pCol && fCol) {
           colDefs.push(
             `  FOREIGN KEY (${quoteId(fCol.name, dialect)}) REFERENCES ${quoteId(pTable.name, dialect)}(${quoteId(pCol.name, dialect)}) ON UPDATE ${rel.onUpdate} ON DELETE ${rel.onDelete}`
@@ -234,14 +289,21 @@ export function generateSQL(schema: DiagramSchema): string {
     lines.push('');
   }
 
-  // Foreign Keys con ALTER TABLE para PostgreSQL / MySQL
-  if (dialect !== 'sqlite' && relationships.length > 0) {
+  // Foreign Keys con ALTER TABLE para PostgreSQL / MySQL (solo relaciones que llevan FK)
+  const fkRels = relationships
+    .map((rel) => ({ rel, fkInfo: getRelationshipFkInfo(rel) }))
+    .filter(
+      (item): item is { rel: Relationship; fkInfo: NonNullable<ReturnType<typeof getRelationshipFkInfo>> } =>
+        item.fkInfo !== null
+    );
+
+  if (dialect !== 'sqlite' && fkRels.length > 0) {
     lines.push('-- Relaciones (Foreign Keys)');
-    for (const rel of relationships) {
-      const pTable = tables.find((t) => t.id === rel.primaryTableId);
-      const fTable = tables.find((t) => t.id === rel.foreignTableId);
-      const pCol = pTable?.columns.find((c) => c.id === rel.primaryColumnId);
-      const fCol = fTable?.columns.find((c) => c.id === rel.foreignColumnId);
+    for (const { rel, fkInfo } of fkRels) {
+      const pTable = tables.find((t) => t.id === fkInfo.refTableId);
+      const fTable = tables.find((t) => t.id === fkInfo.fkTableId);
+      const pCol = pTable?.columns.find((c) => c.id === fkInfo.refColumnId);
+      const fCol = fTable?.columns.find((c) => c.id === fkInfo.fkColumnId);
       if (!pTable || !fTable || !pCol || !fCol) continue;
 
       const cName = quoteId(rel.name || `fk_${fTable.name}_${fCol.name}`, dialect);
@@ -321,9 +383,7 @@ export function generateMermaid(schema: DiagramSchema): string {
     for (const col of table.columns) {
       const keys: string[] = [];
       if (col.primary) keys.push('PK');
-      const isFk = schema.relationships.some(
-        (r) => r.foreignTableId === table.id && r.foreignColumnId === col.id
-      );
+      const isFk = Boolean(findForeignKeyInfo(schema.relationships, table.id, col.id));
       if (isFk) keys.push('FK');
       const keyStr = keys.length > 0 ? ` ${keys.join(',')}` : '';
       lines.push(`    ${col.type} ${col.name || 'col'}${keyStr}`);

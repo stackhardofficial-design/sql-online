@@ -20,6 +20,7 @@ import { BatchRelationshipModal } from './BatchRelationshipModal';
 import {
   DIALECT_TYPES,
   SIZED_TYPES,
+  findForeignKeyInfo,
   generateDBML,
   validateSchema,
 } from '../utils/sqlGenerator';
@@ -268,8 +269,8 @@ export const Sidebar: React.FC = () => {
                         <div className="px-2.5 pb-2.5 pt-1 space-y-1.5 border-t border-slate-200/70 dark:border-slate-700/60">
                           {table.columns.map((col) => {
                             const moreOpen = expandedColMore === col.id;
-                            const isFk = schema.relationships.some(
-                              (r) => r.foreignTableId === table.id && r.foreignColumnId === col.id
+                            const isFk = Boolean(
+                              findForeignKeyInfo(schema.relationships, table.id, col.id)
                             );
                             const isFkPk = col.primary && isFk;
                             return (

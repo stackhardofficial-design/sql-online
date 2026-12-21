@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { getRelationshipFkInfo } from '../utils/sqlGenerator';
 import type {
   Cardinality,
   Column,
@@ -1230,13 +1231,138 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
     },
 
     updateRelationship: (id, patch, recordHistory = true) =>
-      commit(
-        (s) => ({
+      commit((s) => {
+        const existing = s.relationships.find((r) => r.id === id);
+        if (!existing) return s;
+
+        const nextCard = patch.cardinality ?? existing.cardinality;
+        const cardinalityChanged =
+          patch.cardinality !== undefined && patch.cardinality !== existing.cardinality;
+
+        if (!cardinalityChanged) {
+          return {
+            ...s,
+            relationships: s.relationships.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+          };
+        }
+
+        const normalizeFkType = (t: string) =>
+          t === 'SERIAL'
+            ? 'INTEGER'
+            : t === 'BIGSERIAL'
+              ? 'BIGINT'
+              : t === 'SMALLSERIAL'
+                ? 'SMALLINT'
+                : t;
+
+        let nextTables = s.tables;
+        const updatedRel: Relationship = { ...existing, ...patch };
+
+        // 1. Limpiar columna FK anterior si ya no cumple condición de FK (p.ej. al pasar a 1:1 o invertir lado N)
+        const oldFk = getRelationshipFkInfo(existing);
+        const newFk = getRelationshipFkInfo(updatedRel);
+        const fkSideChanged =
+          oldFk &&
+          (!newFk ||
+            oldFk.fkTableId !== newFk.fkTableId ||
+            oldFk.fkColumnId !== newFk.fkColumnId);
+
+        if (fkSideChanged && oldFk) {
+          const oldFkTable = nextTables.find((t) => t.id === oldFk.fkTableId);
+          const oldFkCol = oldFkTable?.columns.find((c) => c.id === oldFk.fkColumnId);
+          const usedByOtherRel = s.relationships.some(
+            (r) =>
+              r.id !== id &&
+              ((r.primaryTableId === oldFk.fkTableId && r.primaryColumnId === oldFk.fkColumnId) ||
+                (r.foreignTableId === oldFk.fkTableId && r.foreignColumnId === oldFk.fkColumnId))
+          );
+
+          // Si era una columna FK no-PK y no usada por otra relación, eliminarla y re-enlazar a la PK de esa tabla
+          if (oldFkTable && oldFkCol && !oldFkCol.primary && !usedByOtherRel) {
+            const fallbackPk =
+              oldFkTable.columns.find((c) => c.primary && c.id !== oldFkCol.id) ||
+              oldFkTable.columns.find((c) => c.id !== oldFkCol.id);
+
+            nextTables = nextTables.map((t) =>
+              t.id === oldFkTable.id
+                ? { ...t, columns: t.columns.filter((c) => c.id !== oldFkCol.id) }
+                : t
+            );
+
+            if (fallbackPk) {
+              if (oldFk.fkTableId === updatedRel.foreignTableId) {
+                updatedRel.foreignColumnId = fallbackPk.id;
+              } else if (oldFk.fkTableId === updatedRel.primaryTableId) {
+                updatedRel.primaryColumnId = fallbackPk.id;
+              }
+            }
+          }
+        }
+
+        // 2. Si pasa a 1:N o N:1 y el nuevo lado N estaba apuntando directo a su PK (sin columna FK), crear la columna FK
+        if (nextCard === 'one_to_many' || nextCard === 'many_to_one') {
+          const fkSideTableId =
+            nextCard === 'one_to_many' ? updatedRel.foreignTableId : updatedRel.primaryTableId;
+          const fkSideColId =
+            nextCard === 'one_to_many' ? updatedRel.foreignColumnId : updatedRel.primaryColumnId;
+          const refSideTableId =
+            nextCard === 'one_to_many' ? updatedRel.primaryTableId : updatedRel.foreignTableId;
+          const refSideColId =
+            nextCard === 'one_to_many' ? updatedRel.primaryColumnId : updatedRel.foreignColumnId;
+
+          const fkTable = nextTables.find((t) => t.id === fkSideTableId);
+          const refTable = nextTables.find((t) => t.id === refSideTableId);
+          const fkCol = fkTable?.columns.find((c) => c.id === fkSideColId);
+          const refCol =
+            refTable?.columns.find((c) => c.id === refSideColId) ||
+            refTable?.columns.find((c) => c.primary) ||
+            refTable?.columns[0];
+
+          if (fkTable && refTable && refCol && (!fkCol || fkCol.primary)) {
+            const isSelf = fkTable.id === refTable.id;
+            const suggestedName = isSelf
+              ? `parent_${refTable.name.replace(/s$/i, '')}_id`
+              : `${refTable.name.replace(/s$/i, '')}_id`;
+            const existingCandidate = fkTable.columns.find(
+              (c) =>
+                c.name.toLowerCase() === suggestedName.toLowerCase() &&
+                !(isSelf && c.id === refCol.id)
+            );
+
+            let resolvedColId = existingCandidate?.id;
+            if (!resolvedColId) {
+              resolvedColId = `col_${uid()}`;
+              const newFkCol: Column = {
+                id: resolvedColId,
+                name: suggestedName,
+                type: normalizeFkType(refCol.type),
+                size: refCol.size,
+                nullable: isSelf,
+                primary: false,
+                unique: false,
+                autoIncrement: false,
+              };
+              nextTables = nextTables.map((t) =>
+                t.id === fkTable.id ? { ...t, columns: [...t.columns, newFkCol] } : t
+              );
+            }
+
+            if (nextCard === 'one_to_many') {
+              updatedRel.foreignColumnId = resolvedColId;
+              updatedRel.primaryColumnId = refCol.id;
+            } else {
+              updatedRel.primaryColumnId = resolvedColId;
+              updatedRel.foreignColumnId = refCol.id;
+            }
+          }
+        }
+
+        return {
           ...s,
-          relationships: s.relationships.map((r) => (r.id === id ? { ...r, ...patch } : r)),
-        }),
-        recordHistory
-      ),
+          tables: nextTables,
+          relationships: s.relationships.map((r) => (r.id === id ? updatedRel : r)),
+        };
+      }, recordHistory),
 
     deleteRelationship: (id) =>
       commit((s) => ({

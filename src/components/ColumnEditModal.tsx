@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, Key, Trash2 } from 'lucide-react';
 import { useDiagramStore } from '../store/useDiagramStore';
-import { DIALECT_TYPES, SIZED_TYPES } from '../utils/sqlGenerator';
+import { DIALECT_TYPES, SIZED_TYPES, findForeignKeyInfo } from '../utils/sqlGenerator';
 import { TypeCombobox } from './TypeCombobox';
 
 interface ColumnEditModalProps {
@@ -32,13 +32,12 @@ export const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
 
   if (!table || !col) return null;
 
-  const fkRel = schema.relationships.find(
-    (r) => r.foreignTableId === table.id && r.foreignColumnId === col.id
-  );
-  const fkTargetTable = fkRel
-    ? schema.tables.find((t) => t.id === fkRel.primaryTableId)
+  const fkInfo = findForeignKeyInfo(schema.relationships, table.id, col.id);
+  const fkRel = fkInfo?.rel;
+  const fkTargetTable = fkInfo
+    ? schema.tables.find((t) => t.id === fkInfo.refTableId)
     : undefined;
-  const fkTargetCol = fkTargetTable?.columns.find((c) => c.id === fkRel?.primaryColumnId);
+  const fkTargetCol = fkTargetTable?.columns.find((c) => c.id === fkInfo?.refColumnId);
 
   const availableTypes = DIALECT_TYPES[schema.dialect];
   const showSize = SIZED_TYPES.has(type.toUpperCase());
