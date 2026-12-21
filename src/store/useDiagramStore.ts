@@ -380,7 +380,9 @@ interface DiagramStore {
   addTable: (x?: number, y?: number) => string;
   updateTable: (id: string, patch: Partial<Table>, recordHistory?: boolean) => void;
   deleteTable: (id: string) => void;
+  deleteTables: (ids: string[]) => void;
   moveTable: (id: string, x: number, y: number) => void;
+  moveTables: (positions: Record<string, { x: number; y: number }>) => void;
 
   // Columns
   addColumn: (tableId: string) => void;
@@ -724,6 +726,19 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
         ),
       })),
 
+    deleteTables: (ids) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      commit((s) => ({
+        ...s,
+        tables: s.tables.filter((t) => !idSet.has(t.id)),
+        relationships: s.relationships.filter(
+          (r) => !idSet.has(r.primaryTableId) && !idSet.has(r.foreignTableId)
+        ),
+      }));
+      set({ selectedTableId: null, selectedRelId: null });
+    },
+
     moveTable: (id, x, y) => {
       const snap = get().snapToGrid;
       const nx = snap ? Math.round(x / 16) * 16 : x;
@@ -732,6 +747,23 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
         (s) => ({
           ...s,
           tables: s.tables.map((t) => (t.id === id ? { ...t, x: nx, y: ny } : t)),
+        }),
+        false
+      );
+    },
+
+    moveTables: (positions) => {
+      const snap = get().snapToGrid;
+      commit(
+        (s) => ({
+          ...s,
+          tables: s.tables.map((t) => {
+            const p = positions[t.id];
+            if (!p) return t;
+            const nx = snap ? Math.round(p.x / 16) * 16 : p.x;
+            const ny = snap ? Math.round(p.y / 16) * 16 : p.y;
+            return { ...t, x: nx, y: ny };
+          }),
         }),
         false
       );

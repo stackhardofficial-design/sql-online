@@ -20,6 +20,7 @@ import {
   Maximize2,
   Link2,
   Scan,
+  Trash2,
 } from 'lucide-react';
 import { useDiagramStore } from '../store/useDiagramStore';
 import { findForeignKeyInfo, SIZED_TYPES } from '../utils/sqlGenerator';
@@ -338,6 +339,8 @@ export const Canvas: React.FC<CanvasProps> = ({
     propertiesOpen,
     setPropertiesOpen,
     moveTable,
+    moveTables,
+    deleteTables,
     updateTable,
     updateColumn,
     addTable,
@@ -358,7 +361,22 @@ export const Canvas: React.FC<CanvasProps> = ({
 
   const [dragState, setDragState] = useState<
     | { type: 'pan'; startX: number; startY: number; origPanX: number; origPanY: number }
-    | { type: 'table'; id: string; startX: number; startY: number; origX: number; origY: number }
+    | {
+        type: 'marquee';
+        startWorldX: number;
+        startWorldY: number;
+        currWorldX: number;
+        currWorldY: number;
+        additive: boolean;
+        initialSelection: string[];
+      }
+    | {
+        type: 'table';
+        id: string;
+        startX: number;
+        startY: number;
+        origPositions: Record<string, { x: number; y: number }>;
+      }
     | { type: 'note'; id: string; startX: number; startY: number; origX: number; origY: number }
     | { type: 'area'; id: string; startX: number; startY: number; origX: number; origY: number }
     | {
@@ -413,6 +431,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     colId: string;
   } | null>(null);
   const [hoveredTableId, setHoveredTableId] = useState<string | null>(null);
+  const [selectedTableIds, setSelectedTableIds] = useState<string[]>([]);
   const [editingTableId, setEditingTableId] = useState<string | null>(null);
   const [editingTableName, setEditingTableName] = useState('');
   const [editingAreaId, setEditingAreaId] = useState<string | null>(null);
@@ -428,7 +447,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     panRef.current = { x: panX, y: panY };
   }, [panX, panY]);
 
-  // Tecla Espacio para pan rápido desde cualquier parte del canvas
+  // Tecla Espacio para pan rápido, Escape para limpiar selección y Supr/Backspace para borrar selección masiva
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
@@ -442,6 +461,17 @@ export const Canvas: React.FC<CanvasProps> = ({
       if (e.code === 'Space') {
         e.preventDefault();
         setSpacePressed(true);
+      } else if (e.key === 'Escape') {
+        setSelectedTableIds([]);
+        setSelectedTableId(null);
+        setSelectedRelId(null);
+      } else if (
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        selectedTableIds.length > 0
+      ) {
+        e.preventDefault();
+        deleteTables(selectedTableIds);
+        setSelectedTableIds([]);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -453,7 +483,7 @@ export const Canvas: React.FC<CanvasProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, []);
+  }, [selectedTableIds, deleteTables, setSelectedTableId, setSelectedRelId]);
 
   // Zoom suave hacia el puntero del ratón (listener non-passive para bloquear zoom del navegador)
   useEffect(() => {
@@ -555,17 +585,41 @@ export const Canvas: React.FC<CanvasProps> = ({
   };
 
   const handleMouseDownCanvas = (e: React.MouseEvent) => {
-    if (e.button !== 0 && e.button !== 1) return;
     setSelectedRelId(null);
     setEditingTableId(null);
     setEditingAreaId(null);
     setEditingNoteId(null);
+
+    // Clic central, clic derecho o Espacio + clic izquierdo => Pan del lienzo
+    if (e.button === 1 || e.button === 2 || (e.button === 0 && spacePressed)) {
+      e.preventDefault();
+      setDragState({
+        type: 'pan',
+        startX: e.clientX,
+        startY: e.clientY,
+        origPanX: panX,
+        origPanY: panY,
+      });
+      return;
+    }
+
+    if (e.button !== 0) return;
+
+    // Clic izquierdo en el fondo => Caja de selección masiva estilo Windows
+    const pt = toWorld(e.clientX, e.clientY);
+    const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+    if (!additive) {
+      setSelectedTableIds([]);
+      setSelectedTableId(null);
+    }
     setDragState({
-      type: 'pan',
-      startX: e.clientX,
-      startY: e.clientY,
-      origPanX: panX,
-      origPanY: panY,
+      type: 'marquee',
+      startWorldX: pt.x,
+      startWorldY: pt.y,
+      currWorldX: pt.x,
+      currWorldY: pt.y,
+      additive,
+      initialSelection: additive ? selectedTableIds : [],
     });
   };
 
@@ -580,10 +634,47 @@ export const Canvas: React.FC<CanvasProps> = ({
         dragState.origPanX + (e.clientX - dragState.startX),
         dragState.origPanY + (e.clientY - dragState.startY)
       );
+    } else if (dragState.type === 'marquee') {
+      const pt = toWorld(e.clientX, e.clientY);
+      setDragState({ ...dragState, currWorldX: pt.x, currWorldY: pt.y });
+
+      const minX = Math.min(dragState.startWorldX, pt.x);
+      const maxX = Math.max(dragState.startWorldX, pt.x);
+      const minY = Math.min(dragState.startWorldY, pt.y);
+      const maxY = Math.max(dragState.startWorldY, pt.y);
+
+      const hits = schema.tables
+        .filter((t) => {
+          if (t.visible === false) return false;
+          const tRight = t.x + TABLE_WIDTH;
+          const tBottom = t.y + getTableHeight(t);
+          return t.x <= maxX && tRight >= minX && t.y <= maxY && tBottom >= minY;
+        })
+        .map((t) => t.id);
+
+      const merged = dragState.additive
+        ? Array.from(new Set([...dragState.initialSelection, ...hits]))
+        : hits;
+      setSelectedTableIds(merged);
+      if (merged.length === 1) {
+        setSelectedTableId(merged[0]);
+      } else if (merged.length === 0) {
+        setSelectedTableId(null);
+      }
     } else if (dragState.type === 'table') {
       const dx = (e.clientX - dragState.startX) / zoom;
       const dy = (e.clientY - dragState.startY) / zoom;
-      moveTable(dragState.id, dragState.origX + dx, dragState.origY + dy);
+      const entries = Object.entries(dragState.origPositions);
+      if (entries.length === 1) {
+        const [tid, pos] = entries[0];
+        moveTable(tid, pos.x + dx, pos.y + dy);
+      } else {
+        const nextPositions: Record<string, { x: number; y: number }> = {};
+        for (const [tid, pos] of entries) {
+          nextPositions[tid] = { x: pos.x + dx, y: pos.y + dy };
+        }
+        moveTables(nextPositions);
+      }
     } else if (dragState.type === 'note') {
       const dx = (e.clientX - dragState.startX) / zoom;
       const dy = (e.clientY - dragState.startY) / zoom;
@@ -685,6 +776,7 @@ export const Canvas: React.FC<CanvasProps> = ({
       onMouseDown={handleMouseDownCanvas}
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
+      onContextMenu={(e) => e.preventDefault()}
       className={`relative flex-1 h-full overflow-hidden select-none ${
         dragState?.type === 'pan'
           ? 'cursor-grabbing'
@@ -1106,7 +1198,8 @@ export const Canvas: React.FC<CanvasProps> = ({
 
         {/* 3. Tablas estilo Enterprise Architect («table») */}
         {visibleTables.map((table) => {
-          const isSelected = selectedTableId === table.id;
+          const isInMulti = selectedTableIds.includes(table.id);
+          const isSelected = selectedTableId === table.id || isInMulti;
           const isDropTarget = hoveredTableId === table.id;
           const remoteEditors = remotePeers.filter(
             (p) => p.userId !== myUserId && p.selectedTableId === table.id
@@ -1117,8 +1210,18 @@ export const Canvas: React.FC<CanvasProps> = ({
               key={table.id}
               data-table-card-id={table.id}
               onMouseDown={(e) => {
-                if (spacePressed || e.button === 1) return;
+                if (spacePressed || e.button === 1 || e.button === 2) return;
                 e.stopPropagation();
+                if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                  setSelectedTableIds((prev) => {
+                    const base = prev.length > 0 ? prev : selectedTableId ? [selectedTableId] : [];
+                    return base.includes(table.id)
+                      ? base.filter((id) => id !== table.id)
+                      : [...base, table.id];
+                  });
+                } else if (!isInMulti) {
+                  setSelectedTableIds([table.id]);
+                }
                 setSelectedTableId(table.id);
                 setSidebarTab('tables');
               }}
@@ -1177,17 +1280,31 @@ export const Canvas: React.FC<CanvasProps> = ({
               <div
                 style={{ borderTopColor: table.color }}
                 onMouseDown={(e) => {
-                  if (spacePressed || e.button === 1) return;
+                  if (spacePressed || e.button === 1 || e.button === 2) return;
                   if (table.locked || editingTableId === table.id) return;
                   e.stopPropagation();
+                  const activeIds =
+                    selectedTableIds.includes(table.id) && selectedTableIds.length > 1
+                      ? selectedTableIds
+                      : [table.id];
+                  if (!selectedTableIds.includes(table.id)) {
+                    setSelectedTableIds([table.id]);
+                  }
                   setSelectedTableId(table.id);
+
+                  const origPositions: Record<string, { x: number; y: number }> = {};
+                  for (const tid of activeIds) {
+                    const tObj = schema.tables.find((t) => t.id === tid);
+                    if (tObj && !tObj.locked) {
+                      origPositions[tid] = { x: tObj.x, y: tObj.y };
+                    }
+                  }
                   setDragState({
                     type: 'table',
                     id: table.id,
                     startX: e.clientX,
                     startY: e.clientY,
-                    origX: table.x,
-                    origY: table.y,
+                    origPositions,
                   });
                 }}
                 onDoubleClick={(e) => {
@@ -1466,7 +1583,21 @@ export const Canvas: React.FC<CanvasProps> = ({
           );
         })}
 
-        {/* 5. Cursores en tiempo real de tus amigos (GPU transform 0-delay) */}
+        {/* 5. Rectángulo de selección masiva estilo Windows */}
+        {dragState?.type === 'marquee' && (
+          <div
+            style={{
+              left: Math.min(dragState.startWorldX, dragState.currWorldX),
+              top: Math.min(dragState.startWorldY, dragState.currWorldY),
+              width: Math.abs(dragState.currWorldX - dragState.startWorldX),
+              height: Math.abs(dragState.currWorldY - dragState.startWorldY),
+              zIndex: 55,
+            }}
+            className="absolute pointer-events-none bg-blue-500/15 border border-blue-500 rounded-[1px]"
+          />
+        )}
+
+        {/* 6. Cursores en tiempo real de tus amigos (GPU transform 0-delay) */}
         {remoteCursors.map((cur) => (
           <div
             key={cur.userId}
@@ -1503,6 +1634,38 @@ export const Canvas: React.FC<CanvasProps> = ({
           </div>
         ))}
       </div>
+
+      {/* Barra contextual cuando hay múltiples tablas seleccionadas */}
+      {selectedTableIds.length > 1 && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          className="absolute top-9 left-1/2 -translate-x-1/2 bg-slate-900/95 text-white text-[11px] px-3 py-1.5 rounded-full shadow-lg flex items-center gap-3 z-30"
+        >
+          <span>
+            <strong className="text-blue-400">{selectedTableIds.length} tablas</strong> seleccionadas · Arrastra cualquiera para moverlas juntas
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              deleteTables(selectedTableIds);
+              setSelectedTableIds([]);
+            }}
+            className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-700 text-white font-semibold flex items-center gap-1 cursor-pointer"
+          >
+            <Trash2 className="w-3 h-3" /> Eliminar
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedTableIds([]);
+              setSelectedTableId(null);
+            }}
+            className="text-slate-300 hover:text-white cursor-pointer"
+          >
+            Esc
+          </button>
+        </div>
+      )}
 
       {/* Tip contextual cuando hay una relación seleccionada */}
       {selectedRelId && (
