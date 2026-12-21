@@ -658,13 +658,61 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
     },
 
     updateTable: (id, patch, recordHistory = true) =>
-      commit(
-        (s) => ({
+      commit((s) => {
+        const prevTable = s.tables.find((t) => t.id === id);
+        let nextTables = s.tables.map((t) => (t.id === id ? { ...t, ...patch } : t));
+        let nextRels = s.relationships;
+
+        // Si se renombra una tabla, actualizar las columnas FKPK prefijadas con el nombre anterior en tablas intermedias
+        if (prevTable && patch.name !== undefined && patch.name !== prevTable.name) {
+          const oldName = prevTable.name.trim();
+          const newName = patch.name.trim();
+          if (oldName && newName) {
+            const oldLower = oldName.toLowerCase();
+            const oldSingLower = oldName.replace(/s$/i, '').toLowerCase();
+            const outgoingRels = s.relationships.filter(
+              (r) => r.primaryTableId === id && r.foreignTableId !== id
+            );
+
+            for (const rel of outgoingRels) {
+              const pCol = prevTable.columns.find((c) => c.id === rel.primaryColumnId);
+              const childTable = nextTables.find((t) => t.id === rel.foreignTableId);
+              const childCol = childTable?.columns.find((c) => c.id === rel.foreignColumnId);
+              if (!pCol || !childTable || !childCol || !childCol.primary) continue;
+
+              const pColLower = pCol.name.toLowerCase();
+              const childLower = childCol.name.toLowerCase();
+              if (
+                childLower === `${oldLower}_${pColLower}` ||
+                childLower === `${oldSingLower}_${pColLower}`
+              ) {
+                const updatedFkName = `${newName}_${pCol.name}`;
+                nextTables = nextTables.map((t) =>
+                  t.id === childTable.id
+                    ? {
+                        ...t,
+                        columns: t.columns.map((c) =>
+                          c.id === childCol.id ? { ...c, name: updatedFkName } : c
+                        ),
+                      }
+                    : t
+                );
+                nextRels = nextRels.map((r) =>
+                  r.id === rel.id && r.name.startsWith('fk_')
+                    ? { ...r, name: `fk_${childTable.name}_${updatedFkName}_${newName}` }
+                    : r
+                );
+              }
+            }
+          }
+        }
+
+        return {
           ...s,
-          tables: s.tables.map((t) => (t.id === id ? { ...t, ...patch } : t)),
-        }),
-        recordHistory
-      ),
+          tables: nextTables,
+          relationships: nextRels,
+        };
+      }, recordHistory),
 
     deleteTable: (id) =>
       commit((s) => ({
@@ -800,51 +848,26 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
 
               let nextChildColName = childCol.name;
               if (nameChanged && isIntermediateOrFkPk && rel.primaryTableId !== rel.foreignTableId) {
-                const singularParent = parentTable.name.replace(/s$/i, '');
-                const oldLower = current.oldName.toLowerCase();
-                const childLower = childCol.name.toLowerCase();
-                const parentLower = parentTable.name.toLowerCase();
-                const singularLower = singularParent.toLowerCase();
+                const candidateDirect = current.newName;
+                const candidatePrefixed = `${parentTable.name}_${current.newName}`;
+                const otherNames = new Set(
+                  childTable.columns
+                    .filter((c) => c.id !== childCol.id)
+                    .map((c) => c.name.toLowerCase())
+                );
 
-                const matchesExact = childLower === oldLower;
-                const matchesPrefixed =
-                  childLower === `${parentLower}_${oldLower}` ||
-                  childLower === `${singularLower}_${oldLower}`;
-                const matchesDefaultId =
-                  oldLower === 'id' &&
-                  (childLower === `${parentLower}_id` || childLower === `${singularLower}_id`);
+                // En tablas intermedias / FKPK, el atributo es el mismo que la PK del padre:
+                // usar el mismo nombre directo salvo que colisione con otra columna (ej. dos PK llamadas "id").
+                if (candidateDirect.trim()) {
+                  nextChildColName = otherNames.has(candidateDirect.toLowerCase())
+                    ? candidatePrefixed
+                    : candidateDirect;
+                } else {
+                  nextChildColName = candidateDirect;
+                }
 
-                if (matchesExact || matchesPrefixed || matchesDefaultId) {
-                  const candidateDirect = current.newName;
-                  const candidatePrefixed = `${parentTable.name}_${current.newName}`;
-                  const otherNames = new Set(
-                    childTable.columns
-                      .filter((c) => c.id !== childCol.id)
-                      .map((c) => c.name.toLowerCase())
-                  );
-
-                  if (matchesExact) {
-                    nextChildColName = otherNames.has(candidateDirect.toLowerCase())
-                      ? candidatePrefixed
-                      : candidateDirect;
-                  } else if (
-                    current.newName.toLowerCase().includes(singularLower) ||
-                    current.newName.toLowerCase().includes(parentLower)
-                  ) {
-                    nextChildColName = otherNames.has(candidateDirect.toLowerCase())
-                      ? candidatePrefixed
-                      : candidateDirect;
-                  } else if (matchesDefaultId && current.newName.toLowerCase() !== 'id') {
-                    nextChildColName = otherNames.has(candidateDirect.toLowerCase())
-                      ? candidatePrefixed
-                      : candidateDirect;
-                  } else {
-                    nextChildColName = candidatePrefixed;
-                  }
-
-                  if (nextChildColName !== childCol.name) {
-                    fkPatch.name = nextChildColName;
-                  }
+                if (nextChildColName !== childCol.name) {
+                  fkPatch.name = nextChildColName;
                 }
               }
 

@@ -17,34 +17,36 @@ export const TypeCombobox: React.FC<TypeComboboxProps> = ({
   className = '',
 }) => {
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState(value);
+  const [isTyping, setIsTyping] = useState(false);
+  const [draft, setDraft] = useState(value);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    setQuery(value);
-  }, [value]);
+  const displayValue = isTyping ? draft : value;
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
         setOpen(false);
-        if (query.trim()) {
-          onChange(query.trim());
-        } else {
-          setQuery(value);
+        if (isTyping) {
+          const clean = draft.trim();
+          if (clean) {
+            onChange(clean);
+          }
+          setIsTyping(false);
         }
       }
     };
     window.addEventListener('mousedown', handleClickOutside);
     return () => window.removeEventListener('mousedown', handleClickOutside);
-  }, [query, value, onChange]);
+  }, [isTyping, draft, onChange]);
 
   const allOptions = [
     ...options.map((o) => ({ label: o, isEnum: false })),
     ...enums.map((e) => ({ label: e, isEnum: true })),
   ];
 
-  const q = query.trim().toLowerCase();
+  // Solo filtrar mientras el usuario escribe activamente; al abrir el desplegable mostrar TODOS los tipos del dialecto
+  const q = isTyping ? draft.trim().toLowerCase() : '';
   const filtered = q
     ? allOptions.filter((o) => o.label.toLowerCase().includes(q))
     : allOptions;
@@ -53,11 +55,18 @@ export const TypeCombobox: React.FC<TypeComboboxProps> = ({
     <div ref={wrapperRef} className={`relative ${className}`}>
       <div className="relative flex items-center">
         <input
-          value={query}
-          onFocus={() => setOpen(true)}
+          value={displayValue}
+          onFocus={(e) => {
+            setDraft(value);
+            setIsTyping(false);
+            setOpen(true);
+            e.target.select();
+          }}
           onChange={(e) => {
-            setQuery(e.target.value);
-            onChange(e.target.value);
+            const next = e.target.value;
+            setDraft(next);
+            setIsTyping(true);
+            onChange(next);
             setOpen(true);
           }}
           onKeyDown={(e) => {
@@ -66,11 +75,12 @@ export const TypeCombobox: React.FC<TypeComboboxProps> = ({
               if (filtered.length > 0 && q) {
                 const exact = filtered.find((f) => f.label.toLowerCase() === q);
                 const pick = exact ? exact.label : filtered[0].label;
-                setQuery(pick);
                 onChange(pick);
               }
+              setIsTyping(false);
               setOpen(false);
             } else if (e.key === 'Escape') {
+              setIsTyping(false);
               setOpen(false);
             }
           }}
@@ -80,7 +90,12 @@ export const TypeCombobox: React.FC<TypeComboboxProps> = ({
         <button
           type="button"
           tabIndex={-1}
-          onClick={() => setOpen((prev) => !prev)}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            setIsTyping(false);
+            setOpen((prev) => !prev);
+          }}
+          title="Ver todos los tipos del lenguaje SQL"
           className="absolute right-1 text-slate-400 hover:text-slate-600 cursor-pointer"
         >
           <ChevronDown className="w-3 h-3" />
@@ -88,10 +103,10 @@ export const TypeCombobox: React.FC<TypeComboboxProps> = ({
       </div>
 
       {open && (
-        <div className="absolute left-0 right-0 top-full mt-1 max-h-44 overflow-y-auto rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-50 py-1">
+        <div className="absolute left-0 right-0 top-full mt-1 max-h-56 overflow-y-auto rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-50 py-1">
           {filtered.length === 0 ? (
             <div className="px-2 py-1.5 text-[10px] text-slate-400">
-              Tipo personalizado: <strong className="font-mono">{query}</strong>
+              Tipo personalizado: <strong className="font-mono">{displayValue}</strong>
             </div>
           ) : (
             filtered.map((opt) => (
@@ -100,12 +115,12 @@ export const TypeCombobox: React.FC<TypeComboboxProps> = ({
                 type="button"
                 onMouseDown={(e) => {
                   e.preventDefault();
-                  setQuery(opt.label);
                   onChange(opt.label);
+                  setIsTyping(false);
                   setOpen(false);
                 }}
                 className={`w-full px-2 py-1 text-left text-[11px] font-mono hover:bg-blue-50 dark:hover:bg-slate-800 flex items-center justify-between cursor-pointer ${
-                  opt.label === value
+                  opt.label.toUpperCase() === value.toUpperCase()
                     ? 'bg-blue-50/80 dark:bg-slate-800 text-blue-600 dark:text-blue-400 font-semibold'
                     : 'text-slate-700 dark:text-slate-200'
                 }`}
