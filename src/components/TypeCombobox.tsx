@@ -45,10 +45,15 @@ export const TypeCombobox: React.FC<TypeComboboxProps> = ({
     ...enums.map((e) => ({ label: e, isEnum: true })),
   ];
 
-  // Solo filtrar mientras el usuario escribe activamente; al abrir el desplegable mostrar TODOS los tipos del dialecto
+  // Filtrar en vivo a medida que el usuario escribe (priorizando prefijos); al abrir mostrar todos con los más usados primero
   const q = isTyping ? draft.trim().toLowerCase() : '';
   const filtered = q
-    ? allOptions.filter((o) => o.label.toLowerCase().includes(q))
+    ? [
+        ...allOptions.filter((o) => o.label.toLowerCase().startsWith(q)),
+        ...allOptions.filter(
+          (o) => !o.label.toLowerCase().startsWith(q) && o.label.toLowerCase().includes(q)
+        ),
+      ]
     : allOptions;
 
   return (

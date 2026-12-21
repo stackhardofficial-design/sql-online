@@ -22,7 +22,7 @@ import {
   Scan,
   Trash2,
 } from 'lucide-react';
-import { useDiagramStore } from '../store/useDiagramStore';
+import { setLastCursorWorldPos, useDiagramStore } from '../store/useDiagramStore';
 import { findDuplicateTableName, findForeignKeyInfo, SIZED_TYPES } from '../utils/sqlGenerator';
 import { RelationshipModal } from './RelationshipModal';
 import { ColumnEditModal } from './ColumnEditModal';
@@ -690,9 +690,10 @@ export const Canvas: React.FC<CanvasProps> = ({
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
+    const worldPt = toWorld(e.clientX, e.clientY);
+    setLastCursorWorldPos(worldPt.x, worldPt.y);
     if (onCursorMove) {
-      const pt = toWorld(e.clientX, e.clientY);
-      onCursorMove(pt.x, pt.y);
+      onCursorMove(worldPt.x, worldPt.y);
     }
     if (!dragState) return;
     if (dragState.type === 'pan') {
@@ -1649,7 +1650,7 @@ export const Canvas: React.FC<CanvasProps> = ({
                             </button>
                           ) : (
                             <span className="w-6 text-center text-[9px] font-mono text-slate-400 shrink-0">
-                              {!col.nullable ? 'NN' : '·'}
+                              ·
                             </span>
                           )}
                           <span

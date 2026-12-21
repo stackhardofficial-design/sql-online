@@ -124,7 +124,35 @@ export function findDuplicateTableName(
   );
 }
 
-const PG_TYPES = [
+function buildOrderedTypes(common: string[], all: string[]): string[] {
+  const commonSet = new Set(common);
+  const rest = all.filter((t) => !commonSet.has(t)).sort((a, b) => a.localeCompare(b));
+  return [...common, ...rest];
+}
+
+const PG_COMMON = [
+  'INTEGER',
+  'BIGINT',
+  'VARCHAR',
+  'TEXT',
+  'BOOLEAN',
+  'DECIMAL',
+  'NUMERIC',
+  'DATE',
+  'TIMESTAMP',
+  'TIMESTAMPTZ',
+  'UUID',
+  'JSONB',
+  'FLOAT',
+  'SERIAL',
+  'BIGSERIAL',
+  'CHAR',
+  'SMALLINT',
+  'TIME',
+  'JSON',
+];
+
+const PG_ALL = [
   'BIGINT',
   'BIGSERIAL',
   'BIT',
@@ -162,9 +190,32 @@ const PG_TYPES = [
   'VARCHAR',
   'VECTOR',
   'XML',
-].sort((a, b) => a.localeCompare(b));
+];
 
-const MYSQL_TYPES = [
+const PG_TYPES = buildOrderedTypes(PG_COMMON, PG_ALL);
+
+const MYSQL_COMMON = [
+  'INT',
+  'BIGINT',
+  'VARCHAR',
+  'TEXT',
+  'BOOLEAN',
+  'DECIMAL',
+  'FLOAT',
+  'DOUBLE',
+  'DATE',
+  'DATETIME',
+  'TIMESTAMP',
+  'TIME',
+  'JSON',
+  'CHAR',
+  'TINYINT',
+  'SMALLINT',
+  'ENUM',
+  'BLOB',
+];
+
+const MYSQL_ALL = [
   'BIGINT',
   'BINARY',
   'BIT',
@@ -195,9 +246,24 @@ const MYSQL_TYPES = [
   'VARBINARY',
   'VARCHAR',
   'YEAR',
-].sort((a, b) => a.localeCompare(b));
+];
 
-const SQLITE_TYPES = [
+const MYSQL_TYPES = buildOrderedTypes(MYSQL_COMMON, MYSQL_ALL);
+
+const SQLITE_COMMON = [
+  'INTEGER',
+  'TEXT',
+  'REAL',
+  'NUMERIC',
+  'BOOLEAN',
+  'DATE',
+  'DATETIME',
+  'BLOB',
+  'VARCHAR',
+  'INT',
+];
+
+const SQLITE_ALL = [
   'BLOB',
   'BOOLEAN',
   'DATE',
@@ -209,11 +275,36 @@ const SQLITE_TYPES = [
   'STRING',
   'TEXT',
   'VARCHAR',
-].sort((a, b) => a.localeCompare(b));
+];
 
-const ALL_GENERIC_TYPES = Array.from(
-  new Set([...PG_TYPES, ...MYSQL_TYPES, ...SQLITE_TYPES])
-).sort((a, b) => a.localeCompare(b));
+const SQLITE_TYPES = buildOrderedTypes(SQLITE_COMMON, SQLITE_ALL);
+
+const GENERIC_COMMON = [
+  'INTEGER',
+  'INT',
+  'BIGINT',
+  'VARCHAR',
+  'TEXT',
+  'BOOLEAN',
+  'DECIMAL',
+  'NUMERIC',
+  'FLOAT',
+  'DOUBLE',
+  'DATE',
+  'DATETIME',
+  'TIMESTAMP',
+  'TIME',
+  'UUID',
+  'JSON',
+  'JSONB',
+  'CHAR',
+  'BLOB',
+];
+
+const ALL_GENERIC_TYPES = buildOrderedTypes(
+  GENERIC_COMMON,
+  Array.from(new Set([...PG_ALL, ...MYSQL_ALL, ...SQLITE_ALL]))
+);
 
 export const DIALECT_TYPES: Record<DatabaseDialect, string[]> = {
   postgresql: PG_TYPES,

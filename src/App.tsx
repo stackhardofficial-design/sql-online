@@ -18,6 +18,7 @@ export function App() {
     selectedTableId,
     undo,
     redo,
+    addTable,
     loadSchema,
     createBlank,
     setDiagramName,
@@ -77,19 +78,36 @@ export function App() {
         target.tagName === 'INPUT' ||
         target.tagName === 'TEXTAREA' ||
         target.tagName === 'SELECT';
+
+      const key = e.key.toLowerCase();
+
+      // Ctrl+T (cuando el navegador lo permite, ej. PWA / pantalla completa) y Alt+T (siempre funciona en Chrome)
+      if ((e.ctrlKey || e.metaKey) && key === 't' && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        addTable();
+        return;
+      }
+      if (e.altKey && key === 't' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        addTable();
+        return;
+      }
+
       if (isInput) return;
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      if ((e.ctrlKey || e.metaKey) && key === 'z') {
         e.preventDefault();
         undo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+      } else if ((e.ctrlKey || e.metaKey) && key === 'y') {
         e.preventDefault();
         redo();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo]);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [undo, redo, addTable]);
 
   const sqlCode = useMemo(() => generateSQL(schema), [schema]);
   const mermaidCode = useMemo(() => generateMermaid(schema), [schema]);

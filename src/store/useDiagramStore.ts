@@ -31,6 +31,16 @@ const TABLE_COLORS = [
   '#6366f1',
 ];
 
+let lastCursorWorldPos: { x: number; y: number } | null = null;
+
+export function setLastCursorWorldPos(x: number, y: number) {
+  lastCursorWorldPos = { x, y };
+}
+
+export function getLastCursorWorldPos(): { x: number; y: number } | null {
+  return lastCursorWorldPos;
+}
+
 export function uid(): string {
   return Math.random().toString(36).slice(2, 10);
 }
@@ -301,11 +311,140 @@ export function createSampleSchema(dialect: DatabaseDialect = 'postgresql'): Dia
   };
 }
 
+function normalizeFkType(t: string): string {
+  if (t === 'SERIAL') return 'INTEGER';
+  if (t === 'BIGSERIAL') return 'BIGINT';
+  if (t === 'SMALLSERIAL') return 'SMALLINT';
+  return t;
+}
+
+/**
+ * Repara relaciones 1:N / N:1 donde la FK no se pasó correctamente al lado "muchos" (0..*)
+ * — p.ej. cuando la relación quedó apuntando a la propia PK de la tabla hija (ej. codProducto
+ * como FKPK en vez de recibir codCategoria desde CategoriaProducto) y limpia columnas huérfanas
+ * `${hija}_id` en el lado "uno" (1).
+ */
+export function normalizeDiagramRelationships(schema: DiagramSchema): DiagramSchema {
+  if (!schema || !Array.isArray(schema.tables) || !Array.isArray(schema.relationships)) {
+    return schema;
+  }
+
+  let changed = false;
+  let nextTables = schema.tables.map((t) => ({ ...t, columns: [...t.columns] }));
+  let nextRels = schema.relationships.map((r) => ({ ...r }));
+
+  // Contar cuántas relaciones entrantes FKPK tiene cada tabla (para detectar tablas intermedias reales N:N)
+  const incomingCountByTable = new Map<string, number>();
+  for (const rel of nextRels) {
+    const fk = getRelationshipFkInfo(rel);
+    if (!fk || fk.fkTableId === fk.refTableId) continue;
+    incomingCountByTable.set(fk.fkTableId, (incomingCountByTable.get(fk.fkTableId) ?? 0) + 1);
+  }
+
+  for (let i = 0; i < nextRels.length; i++) {
+    const rel = nextRels[i];
+    const fkInfo = getRelationshipFkInfo(rel);
+    if (!fkInfo || fkInfo.fkTableId === fkInfo.refTableId) continue;
+
+    const refTableIdx = nextTables.findIndex((t) => t.id === fkInfo.refTableId);
+    const fkTableIdx = nextTables.findIndex((t) => t.id === fkInfo.fkTableId);
+    if (refTableIdx === -1 || fkTableIdx === -1) continue;
+
+    const refTable = nextTables[refTableIdx];
+    const fkTable = nextTables[fkTableIdx];
+    const refCol =
+      refTable.columns.find((c) => c.id === fkInfo.refColumnId) ||
+      refTable.columns.find((c) => c.primary) ||
+      refTable.columns[0];
+    if (!refCol) continue;
+
+    const fkCol = fkTable.columns.find((c) => c.id === fkInfo.fkColumnId);
+
+    // Determinar si es una tabla intermedia real (2+ FK que son PK)
+    const fkPkLinks = nextRels.filter((r) => {
+      const info = getRelationshipFkInfo(r);
+      if (!info || info.fkTableId !== fkTable.id) return false;
+      const col = fkTable.columns.find((c) => c.id === info.fkColumnId);
+      return Boolean(col?.primary);
+    }).length;
+    const isJunction = fkPkLinks >= 2;
+
+    const wrongOwnPk =
+      Boolean(fkCol?.primary) &&
+      !isJunction &&
+      fkCol!.name.trim().toLowerCase() !== refCol.name.trim().toLowerCase();
+
+    if (!fkCol || wrongOwnPk) {
+      // Buscar si ya existe en fkTable una columna con el nombre de la PK referenciada (ej. codCategoria)
+      const desiredName = refCol.name.trim() || `${refTable.name.replace(/s$/i, '')}_id`;
+      let targetCol = fkTable.columns.find(
+        (c) => c.name.trim().toLowerCase() === desiredName.toLowerCase() && !c.primary
+      );
+
+      if (!targetCol) {
+        const newCol: Column = {
+          id: `col_${uid()}`,
+          name: desiredName,
+          type: normalizeFkType(refCol.type),
+          size: refCol.size,
+          nullable: false,
+          primary: false,
+          unique: false,
+          autoIncrement: false,
+        };
+        fkTable.columns.push(newCol);
+        targetCol = newCol;
+      }
+
+      if (rel.cardinality === 'one_to_many') {
+        nextRels[i] = {
+          ...rel,
+          primaryColumnId: refCol.id,
+          foreignColumnId: targetCol.id,
+        };
+      } else {
+        nextRels[i] = {
+          ...rel,
+          primaryColumnId: targetCol.id,
+          foreignColumnId: refCol.id,
+        };
+      }
+      changed = true;
+
+      // Limpiar columna huérfana `${fkTable.name}_id` en el lado "1" (ej. Producto_id en CategoriaProducto)
+      const orphanPattern = `${fkTable.name.replace(/s$/i, '')}_id`.toLowerCase();
+      const orphanCol = refTable.columns.find(
+        (c) =>
+          !c.primary &&
+          c.name.trim().toLowerCase() === orphanPattern &&
+          !nextRels.some(
+            (r) =>
+              (r.primaryTableId === refTable.id && r.primaryColumnId === c.id) ||
+              (r.foreignTableId === refTable.id && r.foreignColumnId === c.id)
+          )
+      );
+      if (orphanCol) {
+        refTable.columns = refTable.columns.filter((c) => c.id !== orphanCol.id);
+      }
+    }
+  }
+
+  if (!changed) return schema;
+  return {
+    ...schema,
+    tables: nextTables,
+    relationships: nextRels,
+  };
+}
+
 function loadInitialSchema(): DiagramSchema {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      return JSON.parse(raw) as DiagramSchema;
+      const parsed = JSON.parse(raw) as DiagramSchema;
+      const healed = normalizeDiagramRelationships(parsed);
+      if (healed !== parsed) persistSchema(healed);
+      return healed;
     }
   } catch {
     // ignore corrupted localStorage
@@ -532,9 +671,10 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
     setDialect: (dialect) => commit((s) => ({ ...s, dialect })),
     setSqlHeader: (sqlHeader) => commit((s) => ({ ...s, sqlHeader })),
     loadSchema: (schema, recordHistory = true) => {
-      persistSchema(schema);
+      const healed = normalizeDiagramRelationships(schema);
+      persistSchema(healed);
       set((s) => ({
-        schema,
+        schema: healed,
         past: recordHistory ? [...s.past.slice(-39), s.schema] : s.past,
         future: recordHistory ? [] : s.future,
       }));
@@ -585,11 +725,44 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
       }
       const color = TABLE_COLORS[(count - 1) % TABLE_COLORS.length];
       const dialect = get().schema.dialect;
+      const snap = get().snapToGrid;
+      const existingTables = get().schema.tables;
+
+      let targetX: number;
+      let targetY: number;
+      if (x !== undefined && y !== undefined) {
+        targetX = x;
+        targetY = y;
+      } else if (lastCursorWorldPos) {
+        // Ubicar la nueva tabla cerca/centrada respecto a la posición actual del cursor
+        targetX = lastCursorWorldPos.x - 136;
+        targetY = lastCursorWorldPos.y - 24;
+      } else {
+        targetX = 120 + ((count - 1) % 3) * 310;
+        targetY = 100 + Math.floor((count - 1) / 3) * 240;
+      }
+
+      if (snap) {
+        targetX = Math.round(targetX / 16) * 16;
+        targetY = Math.round(targetY / 16) * 16;
+      }
+
+      // Evitar encimar exactamente dos tablas si se presiona el atajo varias veces sin mover el cursor
+      let safety = 0;
+      while (
+        safety < 12 &&
+        existingTables.some((t) => Math.abs(t.x - targetX) < 24 && Math.abs(t.y - targetY) < 24)
+      ) {
+        targetX += 32;
+        targetY += 32;
+        safety++;
+      }
+
       const newTable: Table = {
         id,
         name: tableName,
-        x: x ?? 120 + ((count - 1) % 3) * 310,
-        y: y ?? 100 + Math.floor((count - 1) / 3) * 240,
+        x: targetX,
+        y: targetY,
         color,
         visible: true,
         columns: [
