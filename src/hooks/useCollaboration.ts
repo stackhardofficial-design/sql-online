@@ -173,7 +173,7 @@ export function useCollaboration() {
     try {
       isApplyingRemoteRef.current = true;
       Y.applyUpdate(ydoc, base64ToUint8(b64Update), 'remote');
-      useDiagramStore.getState().loadSchema(yDocToSchema(ydoc), false);
+      useDiagramStore.getState().loadSchema(yDocToSchema(ydoc), false, true);
     } finally {
       isApplyingRemoteRef.current = false;
     }
@@ -500,7 +500,7 @@ export function useCollaboration() {
             const remoteSchema = data.schema_json as DiagramSchema;
             isApplyingRemoteRef.current = true;
             syncSchemaToYDoc(ydoc, remoteSchema, 'remote');
-            useDiagramStore.getState().loadSchema(remoteSchema, false);
+            useDiagramStore.getState().loadSchema(remoteSchema, false, true);
             isApplyingRemoteRef.current = false;
           } else {
             // Sala nueva: sembrar con el diagrama actual y persistir en Supabase

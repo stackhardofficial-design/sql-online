@@ -578,7 +578,7 @@ interface DiagramStore {
   setDiagramName: (name: string) => void;
   setDialect: (dialect: DatabaseDialect) => void;
   setSqlHeader: (header: string) => void;
-  loadSchema: (schema: DiagramSchema, recordHistory?: boolean) => void;
+  loadSchema: (schema: DiagramSchema, recordHistory?: boolean, fromRemote?: boolean) => void;
   createBlank: (dialect: DatabaseDialect) => void;
   autoArrange: () => void;
 
@@ -732,11 +732,11 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
     setDiagramName: (name) => commit((s) => ({ ...s, name })),
     setDialect: (dialect) => commit((s) => ({ ...s, dialect })),
     setSqlHeader: (sqlHeader) => commit((s) => ({ ...s, sqlHeader })),
-    loadSchema: (schema, recordHistory = true) => {
-      const healed = normalizeDiagramRelationships(schema);
-      persistSchema(healed);
+    loadSchema: (schema, recordHistory = true, fromRemote = false) => {
+      const next = fromRemote ? schema : normalizeDiagramRelationships(schema);
+      persistSchema(next);
       set((s) => ({
-        schema: healed,
+        schema: next,
         past: recordHistory ? [...s.past.slice(-39), s.schema] : s.past,
         future: recordHistory ? [] : s.future,
       }));
@@ -1171,58 +1171,99 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
       options
     ) => {
       const state = get().schema;
-      const pTable = state.tables.find((t) => t.id === primaryTableId);
-      const fTable = state.tables.find((t) => t.id === foreignTableId);
+      const requestedCard = options?.cardinality ?? 'one_to_many';
+
+      // Si el usuario elige N:1 (many_to_one) desde A hacia B, el lado "1" es B y el lado "muchos" (donde va la FK) es A.
+      // Canonicalizamos a one_to_many (B -> A) para que la FK SIEMPRE se cree en el lado muchos y nunca en el lado 1.
+      let effPrimaryTableId = primaryTableId;
+      let effPrimaryColId = primaryColumnId;
+      let effForeignTableId = foreignTableId;
+      let effForeignColId = foreignColumnId;
+      let effCard: Cardinality = requestedCard;
+      let effNewFkName = options?.newForeignColName;
+
+      if (requestedCard === 'many_to_one' && primaryTableId !== foreignTableId) {
+        const oneTable = state.tables.find((t) => t.id === foreignTableId);
+        const manyTable = state.tables.find((t) => t.id === primaryTableId);
+        if (!oneTable || !manyTable) return;
+        const onePk =
+          oneTable.columns.find((c) => c.primary) ||
+          oneTable.columns.find((c) => c.id === foreignColumnId) ||
+          oneTable.columns[0];
+        if (!onePk) return;
+
+        effPrimaryTableId = oneTable.id;
+        effPrimaryColId = onePk.id;
+        effForeignTableId = manyTable.id;
+        effCard = 'one_to_many';
+
+        const desiredName =
+          onePk.name.trim().toLowerCase() === 'id'
+            ? `${oneTable.name.replace(/s$/i, '')}_id`
+            : onePk.name.trim();
+        const existingOnMany = manyTable.columns.find(
+          (c) => c.name.trim().toLowerCase() === desiredName.toLowerCase() && !c.primary
+        );
+        if (existingOnMany) {
+          effForeignColId = existingOnMany.id;
+          effNewFkName = undefined;
+        } else {
+          effForeignColId = '';
+          effNewFkName = desiredName;
+        }
+      }
+
+      const pTable = state.tables.find((t) => t.id === effPrimaryTableId);
+      const fTable = state.tables.find((t) => t.id === effForeignTableId);
       if (!pTable || !fTable) return;
 
-      const pCol = pTable.columns.find((c) => c.id === primaryColumnId);
+      const pCol = pTable.columns.find((c) => c.id === effPrimaryColId);
       if (!pCol) return;
 
-      let resolvedForeignColId = foreignColumnId;
+      let resolvedForeignColId = effForeignColId;
       let resolvedForeignColName =
-        fTable.columns.find((c) => c.id === foreignColumnId)?.name || 'fk_col';
+        fTable.columns.find((c) => c.id === effForeignColId)?.name || 'fk_col';
       let newColToAdd: Column | null = null;
 
-      if (options?.newForeignColName) {
+      if (effNewFkName) {
+        const cleanFkName =
+          effPrimaryTableId !== effForeignTableId &&
+          pCol.name.trim().toLowerCase() !== 'id' &&
+          effNewFkName.toLowerCase() === `${pTable.name.replace(/s$/i, '').toLowerCase()}_id`
+            ? pCol.name.trim()
+            : effNewFkName;
         const colId = `col_${uid()}`;
         resolvedForeignColId = colId;
-        resolvedForeignColName = options.newForeignColName;
+        resolvedForeignColName = cleanFkName;
         newColToAdd = {
           id: colId,
-          name: options.newForeignColName,
-          type:
-            pCol.type === 'SERIAL'
-              ? 'INTEGER'
-              : pCol.type === 'BIGSERIAL'
-                ? 'BIGINT'
-                : pCol.type === 'SMALLSERIAL'
-                  ? 'SMALLINT'
-                  : pCol.type,
+          name: cleanFkName,
+          type: normalizeFkType(pCol.type),
           size: pCol.size,
-          nullable: options?.makePrimary ? false : primaryTableId === foreignTableId,
+          nullable: options?.makePrimary ? false : effPrimaryTableId === effForeignTableId,
           primary: Boolean(options?.makePrimary),
           unique: false,
           autoIncrement: false,
         };
       }
 
-      if (primaryTableId === foreignTableId && primaryColumnId === resolvedForeignColId) return;
+      if (effPrimaryTableId === effForeignTableId && effPrimaryColId === resolvedForeignColId) return;
 
       const exists = state.relationships.some(
         (r) =>
-          (r.primaryColumnId === primaryColumnId && r.foreignColumnId === resolvedForeignColId) ||
-          (r.primaryColumnId === resolvedForeignColId && r.foreignColumnId === primaryColumnId)
+          (r.primaryColumnId === effPrimaryColId && r.foreignColumnId === resolvedForeignColId) ||
+          (r.primaryColumnId === resolvedForeignColId && r.foreignColumnId === effPrimaryColId)
       );
       if (exists) return;
 
       const rel: Relationship = {
         id: `rel_${uid()}`,
         name: `fk_${fTable.name}_${resolvedForeignColName}_${pTable.name}`,
-        primaryTableId,
-        primaryColumnId,
-        foreignTableId,
+        primaryTableId: effPrimaryTableId,
+        primaryColumnId: effPrimaryColId,
+        foreignTableId: effForeignTableId,
         foreignColumnId: resolvedForeignColId,
-        cardinality: options?.cardinality ?? 'one_to_many',
+        cardinality: effCard,
         onUpdate: options?.onUpdate ?? 'CASCADE',
         onDelete: options?.onDelete ?? 'CASCADE',
       };
@@ -1230,7 +1271,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
       commit((s) => ({
         ...s,
         tables: s.tables.map((t) => {
-          if (t.id !== foreignTableId) return t;
+          if (t.id !== effForeignTableId) return t;
           if (newColToAdd) {
             return { ...t, columns: [...t.columns, newColToAdd] };
           }
