@@ -349,6 +349,38 @@ export function useCollaboration() {
       syncSchemaToYDoc(ydoc, state.schema, 'local');
     });
 
+    // Sincronización inmediata y atómica disparada por el Agente de IA
+    // (envía el estado completo en un solo paquete para evitar throttling en lotes grandes)
+    const onForceSyncNow = () => {
+      const currentSchema = useDiagramStore.getState().schema;
+      syncSchemaToYDoc(ydoc, currentSchema, 'local');
+      const fullB64 = uint8ToBase64(Y.encodeStateAsUpdate(ydoc));
+
+      localTabBus?.postMessage({
+        type: 'yjs_update',
+        senderId: identityRef.current.userId,
+        update: fullB64,
+      });
+
+      if (supaChannelRef.current) {
+        void supaChannelRef.current.send({
+          type: 'broadcast',
+          event: 'yjs_update',
+          payload: {
+            senderId: identityRef.current.userId,
+            update: fullB64,
+          },
+        });
+        schedulePersistToSupabase(roomId, ydoc);
+      }
+
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'yjs_update', update: fullB64 }));
+      }
+    };
+    window.addEventListener('sql-online:sync-now', onForceSyncNow);
+
     // =========================================================================
     // MODO A: SUPABASE REALTIME + POSTGRESQL (Ideal para Vercel + 0 Delay)
     // =========================================================================
@@ -509,6 +541,7 @@ export function useCollaboration() {
         if (dbSaveTimerRef.current) clearTimeout(dbSaveTimerRef.current);
         if (pendingCursorRafRef.current) cancelAnimationFrame(pendingCursorRafRef.current);
         unsubStore();
+        window.removeEventListener('sql-online:sync-now', onForceSyncNow);
         ydoc.off('update', onYDocUpdate);
         ydoc.destroy();
         localTabBus?.close();
@@ -620,6 +653,7 @@ export function useCollaboration() {
       if (pingTimer) clearInterval(pingTimer);
       if (pendingCursorRafRef.current) cancelAnimationFrame(pendingCursorRafRef.current);
       unsubStore();
+      window.removeEventListener('sql-online:sync-now', onForceSyncNow);
       ydoc.off('update', onYDocUpdate);
       ydoc.destroy();
       localTabBus?.close();

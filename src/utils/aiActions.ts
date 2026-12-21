@@ -226,41 +226,47 @@ export function executeAiActions(actions: AiAction[]): string[] {
             rawPatch.size = m[2].trim();
           } else {
             rawPatch.type = rawPatch.type.trim().toUpperCase();
+            // Si cambia a un tipo sin tamaño (INTEGER, DATE, TIMESTAMP, BOOLEAN, etc.), limpiar size anterior
+            if (!['VARCHAR', 'CHAR', 'DECIMAL', 'NUMERIC', 'STRING', 'BIT', 'VARBIT', 'BINARY', 'VARBINARY'].includes(rawPatch.type)) {
+              rawPatch.size = undefined;
+            }
           }
         }
         if (typeof rawPatch.size === 'number') {
           rawPatch.size = String(rawPatch.size);
         }
 
-        const changes: string[] = [];
-        if (rawPatch.name && rawPatch.name !== col.name) {
-          changes.push(`${col.name} → ${rawPatch.name}`);
-        }
-        if (rawPatch.type && rawPatch.type !== col.type) {
-          const oldDisplay = col.size ? `${col.type}(${col.size})` : col.type;
-          const nextSize = rawPatch.size !== undefined ? rawPatch.size : col.size;
-          const newDisplay =
-            nextSize && ['VARCHAR', 'CHAR', 'DECIMAL', 'NUMERIC', 'STRING'].includes(rawPatch.type)
-              ? `${rawPatch.type}(${nextSize})`
-              : rawPatch.type;
-          changes.push(`${oldDisplay} → ${newDisplay}`);
-        } else if (rawPatch.size !== undefined && rawPatch.size !== col.size) {
-          changes.push(`tamaño ${col.size || '-'} → ${rawPatch.size}`);
-        }
-        if (rawPatch.primary !== undefined && rawPatch.primary !== col.primary) {
-          changes.push(rawPatch.primary ? '+PK' : '-PK');
-        }
-        if (rawPatch.nullable !== undefined && rawPatch.nullable !== col.nullable) {
-          changes.push(rawPatch.nullable ? 'NULL' : 'NOT NULL');
-        }
-        if (rawPatch.unique !== undefined && rawPatch.unique !== col.unique) {
-          changes.push(rawPatch.unique ? '+UNIQUE' : '-UNIQUE');
-        }
-
-        if (Object.keys(rawPatch).length === 0 || changes.length === 0) break;
-
+        const beforeSnapshot = JSON.stringify(col);
         store.updateColumn(tbl.id, col.id, rawPatch);
-        executed.push(`~ ${tbl.name}.${col.name}: ${changes.join(', ')}`);
+
+        const afterTbl = useDiagramStore.getState().schema.tables.find((t) => t.id === tbl.id);
+        const afterCol = afterTbl?.columns.find((c) => c.id === col.id);
+        if (!afterCol || JSON.stringify(afterCol) === beforeSnapshot) break;
+
+        const changes: string[] = [];
+        if (afterCol.name !== col.name) {
+          changes.push(`${col.name} → ${afterCol.name}`);
+        }
+        if (afterCol.type !== col.type || afterCol.size !== col.size) {
+          const oldDisplay = col.size ? `${col.type}(${col.size})` : col.type;
+          const newDisplay = afterCol.size ? `${afterCol.type}(${afterCol.size})` : afterCol.type;
+          changes.push(`${oldDisplay} → ${newDisplay}`);
+        }
+        if (afterCol.primary !== col.primary) {
+          changes.push(afterCol.primary ? '+PK' : '-PK');
+        }
+        if (afterCol.nullable !== col.nullable) {
+          changes.push(afterCol.nullable ? 'NULL' : 'NOT NULL');
+        }
+        if (afterCol.unique !== col.unique) {
+          changes.push(afterCol.unique ? '+UNIQUE' : '-UNIQUE');
+        }
+
+        executed.push(
+          changes.length > 0
+            ? `~ ${tbl.name}.${afterCol.name}: ${changes.join(', ')}`
+            : `~ ${tbl.name}.${afterCol.name} actualizado`
+        );
         break;
       }
 
@@ -430,6 +436,12 @@ export function executeAiActions(actions: AiAction[]): string[] {
         break;
       }
     }
+  }
+
+  // Forzar broadcast atómico completo en tiempo real (0-delay) + guardado inmediato en Supabase
+  // para que TODOS los usuarios conectados vean los cambios de la IA al instante sin recargar la página.
+  if (executed.length > 0 && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('sql-online:sync-now'));
   }
 
   return executed;
