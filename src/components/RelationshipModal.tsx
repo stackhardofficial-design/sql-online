@@ -66,7 +66,9 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
     ? toTable?.columns.find((c) => c.id === existingRel.foreignColumnId)
     : existingFkCol;
 
-  const [relName, setRelName] = useState(existingRel?.name || '');
+  const [relName, setRelName] = useState(
+    existingRel?.name && !/^fk_/i.test(existingRel.name.trim()) ? existingRel.name : ''
+  );
   const [startLabel, setStartLabel] = useState(existingRel?.startLabel || '');
   const [endLabel, setEndLabel] = useState(existingRel?.endLabel || '');
   const [primaryColId, setPrimaryColId] = useState(defaultPrimaryCol);

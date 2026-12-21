@@ -1118,7 +1118,8 @@ export const Canvas: React.FC<CanvasProps> = ({
                   : '1');
             const leftBadgeW = Math.max(26, Math.round(leftLabel.length * 6.5 + 10));
             const rightBadgeW = Math.max(26, Math.round(rightLabel.length * 6.5 + 10));
-            const relDisplayName = rel.name?.trim() || '';
+            const rawRelName = rel.name?.trim() || '';
+            const relDisplayName = rawRelName && !/^fk_/i.test(rawRelName) ? rawRelName : '';
             const relNameW = Math.max(44, Math.round(relDisplayName.length * 6 + 14));
 
             const badgeOffset = (side: AnchorSide, bw: number) => {

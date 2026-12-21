@@ -108,7 +108,11 @@ export const PropertiesPanel: React.FC = () => {
             <div className="grid grid-cols-5 items-center px-3 py-1.5 gap-2">
               <span className="col-span-2 text-[11px] text-slate-500">Name</span>
               <input
-                value={selectedRel.name || ''}
+                value={
+                  selectedRel.name && !/^fk_/i.test(selectedRel.name.trim())
+                    ? selectedRel.name
+                    : ''
+                }
                 onChange={(e) =>
                   updateRelationship(selectedRel.id, {
                     name: e.target.value.trim() ? e.target.value : undefined,

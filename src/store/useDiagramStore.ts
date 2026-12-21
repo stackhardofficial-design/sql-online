@@ -276,7 +276,6 @@ export function createSampleSchema(dialect: DatabaseDialect = 'postgresql'): Dia
     relationships: [
       {
         id: 'rel_orders_users',
-        name: 'fk_orders_user_id_users',
         primaryTableId: usersId,
         primaryColumnId: 'c_u_id',
         foreignTableId: ordersId,
@@ -287,7 +286,6 @@ export function createSampleSchema(dialect: DatabaseDialect = 'postgresql'): Dia
       },
       {
         id: 'rel_items_orders',
-        name: 'fk_order_items_order_id_orders',
         primaryTableId: ordersId,
         primaryColumnId: 'c_o_id',
         foreignTableId: itemsId,
@@ -298,7 +296,6 @@ export function createSampleSchema(dialect: DatabaseDialect = 'postgresql'): Dia
       },
       {
         id: 'rel_items_products',
-        name: 'fk_order_items_product_id_products',
         primaryTableId: productsId,
         primaryColumnId: 'c_p_id',
         foreignTableId: itemsId,
@@ -487,6 +484,15 @@ export function normalizeDiagramRelationships(schema: DiagramSchema): DiagramSch
     });
     if (filtered.length !== t.columns.length) {
       t.columns = filtered;
+      changed = true;
+    }
+  }
+
+  // Limpiar nombres automáticos antiguos "fk_..." para que las relaciones queden vacías por defecto
+  for (let i = 0; i < nextRels.length; i++) {
+    const r = nextRels[i];
+    if (typeof r.name === 'string' && /^fk_/i.test(r.name.trim())) {
+      nextRels[i] = { ...r, name: undefined };
       changed = true;
     }
   }

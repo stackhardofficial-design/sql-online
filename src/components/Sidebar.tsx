@@ -529,7 +529,7 @@ export const Sidebar: React.FC = () => {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <input
-                        value={rel.name || ''}
+                        value={rel.name && !/^fk_/i.test(rel.name.trim()) ? rel.name : ''}
                         onChange={(e) =>
                           updateRelationship(rel.id, {
                             name: e.target.value.trim() ? e.target.value : undefined,
