@@ -191,8 +191,13 @@ export function App() {
           onToggleAllPanels={handleToggleAllPanels}
         />
         <PropertiesPanel />
-        <AiAssistantPanel open={aiOpen} onClose={() => setAiOpen(false)} />
       </div>
+
+      <AiAssistantPanel
+        open={aiOpen}
+        onToggle={() => setAiOpen((v) => !v)}
+        onClose={() => setAiOpen(false)}
+      />
 
       {/* Barra de estado inferior estilo Enterprise Architect */}
       <footer className="h-6 shrink-0 border-t border-slate-300 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 px-3 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400 select-none">

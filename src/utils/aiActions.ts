@@ -52,7 +52,16 @@ export type AiAction =
       type: 'update_column';
       tableName: string;
       columnName: string;
-      patch: Partial<Column>;
+      patch?: Partial<Column>;
+      newType?: string;
+      dataType?: string;
+      newName?: string;
+      size?: string;
+      nullable?: boolean;
+      primary?: boolean;
+      unique?: boolean;
+      autoIncrement?: boolean;
+      defaultValue?: string;
     }
   | { type: 'delete_column'; tableName: string; columnName: string }
   | {
@@ -188,8 +197,70 @@ export function executeAiActions(actions: AiAction[]): string[] {
         if (!tbl) break;
         const col = findColumnByName(tbl, action.columnName);
         if (!col) break;
-        store.updateColumn(tbl.id, col.id, action.patch || {});
-        executed.push(`~ Atributo "${col.name}" en "${tbl.name}"`);
+
+        // Aceptar tanto { patch: { type, size, ... } } como campos directos devueltos por el modelo
+        const rawPatch: Partial<Column> = {
+          ...(action.patch && typeof action.patch === 'object' ? action.patch : {}),
+        };
+        if (!rawPatch.type && (action.newType || action.dataType)) {
+          rawPatch.type = action.newType || action.dataType;
+        }
+        if (!rawPatch.name && action.newName) rawPatch.name = action.newName;
+        if (rawPatch.size === undefined && action.size !== undefined) rawPatch.size = action.size;
+        if (rawPatch.nullable === undefined && action.nullable !== undefined)
+          rawPatch.nullable = action.nullable;
+        if (rawPatch.primary === undefined && action.primary !== undefined)
+          rawPatch.primary = action.primary;
+        if (rawPatch.unique === undefined && action.unique !== undefined)
+          rawPatch.unique = action.unique;
+        if (rawPatch.autoIncrement === undefined && action.autoIncrement !== undefined)
+          rawPatch.autoIncrement = action.autoIncrement;
+        if (rawPatch.defaultValue === undefined && action.defaultValue !== undefined)
+          rawPatch.defaultValue = action.defaultValue;
+
+        if (typeof rawPatch.type === 'string' && rawPatch.type.trim()) {
+          // Permitir "DECIMAL(10,2)" o "VARCHAR(120)" separando tipo y tamaño automáticamente
+          const m = rawPatch.type.trim().match(/^([a-zA-Z\s]+)\s*\(([^)]+)\)$/);
+          if (m) {
+            rawPatch.type = m[1].trim().toUpperCase();
+            rawPatch.size = m[2].trim();
+          } else {
+            rawPatch.type = rawPatch.type.trim().toUpperCase();
+          }
+        }
+        if (typeof rawPatch.size === 'number') {
+          rawPatch.size = String(rawPatch.size);
+        }
+
+        const changes: string[] = [];
+        if (rawPatch.name && rawPatch.name !== col.name) {
+          changes.push(`${col.name} → ${rawPatch.name}`);
+        }
+        if (rawPatch.type && rawPatch.type !== col.type) {
+          const oldDisplay = col.size ? `${col.type}(${col.size})` : col.type;
+          const nextSize = rawPatch.size !== undefined ? rawPatch.size : col.size;
+          const newDisplay =
+            nextSize && ['VARCHAR', 'CHAR', 'DECIMAL', 'NUMERIC', 'STRING'].includes(rawPatch.type)
+              ? `${rawPatch.type}(${nextSize})`
+              : rawPatch.type;
+          changes.push(`${oldDisplay} → ${newDisplay}`);
+        } else if (rawPatch.size !== undefined && rawPatch.size !== col.size) {
+          changes.push(`tamaño ${col.size || '-'} → ${rawPatch.size}`);
+        }
+        if (rawPatch.primary !== undefined && rawPatch.primary !== col.primary) {
+          changes.push(rawPatch.primary ? '+PK' : '-PK');
+        }
+        if (rawPatch.nullable !== undefined && rawPatch.nullable !== col.nullable) {
+          changes.push(rawPatch.nullable ? 'NULL' : 'NOT NULL');
+        }
+        if (rawPatch.unique !== undefined && rawPatch.unique !== col.unique) {
+          changes.push(rawPatch.unique ? '+UNIQUE' : '-UNIQUE');
+        }
+
+        if (Object.keys(rawPatch).length === 0 || changes.length === 0) break;
+
+        store.updateColumn(tbl.id, col.id, rawPatch);
+        executed.push(`~ ${tbl.name}.${col.name}: ${changes.join(', ')}`);
         break;
       }
 

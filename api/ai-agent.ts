@@ -22,8 +22,10 @@ REGLAS DEL MODELO MER DE ESTA APP:
 - En relaciones 1:1 (one_to_one) NO se crea columna FK.
 - En relaciones 1:N (one_to_many) la FK va en toTable (lado muchos).
 - En relaciones N:N (many_to_many) se crea automáticamente una tabla intermedia con ambas FKPK.
+- IMPORTANTE: Cuando uses "update_column" para cambiar el tipo de dato, SIEMPRE incluye los campos nuevos dentro de "patch" (ej: { "type": "update_column", "tableName": "Producto", "columnName": "precioFinalProd", "patch": { "type": "DECIMAL", "size": "10,2" } }). Nunca devuelvas "patch" vacío.
+- Para cantidades/stocks usa INTEGER, para dinero/precios DECIMAL con size "10,2", para fechas DATE, para fecha y hora TIMESTAMP (o DATETIME en MySQL), para booleanos BOOLEAN, para textos largos TEXT, para nombres cortos VARCHAR con size "120" o "255".
 - Si el usuario solo hace una pregunta o pide una revisión/sugerencia sin pedir cambios, devuelve "actions": [].
-- Si el usuario pide crear, modificar o borrar algo, devuelve las acciones exactas en "actions" en orden lógico (primero crear tablas, luego columnas/relaciones, y al final "auto_arrange" si creaste 2+ tablas).
+- Si el usuario pide crear, modificar o borrar algo (o dice "hacelo", "aplica los cambios", "poneme los tipos"), devuelve las acciones EXACTAS en "actions" para que se ejecuten en tiempo real y todos los usuarios conectados las vean inmediatamente.
 
 DEBES RESPONDER ÚNICAMENTE CON UN OBJETO JSON VÁLIDO (sin bloques markdown, sin texto fuera del JSON) con esta estructura exacta:
 {
