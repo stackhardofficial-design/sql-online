@@ -898,51 +898,123 @@ export const Canvas: React.FC<CanvasProps> = ({
             </div>
           ))}
 
-        {/* 2. Capa SVG de Relaciones (Ortogonales estilo Enterprise Architect) */}
+        {/* 2. Capa SVG de Relaciones (Ortogonales estilo Enterprise Architect, sin salidas superpuestas) */}
         <svg
           className="overflow-visible absolute top-0 left-0 w-1 h-1 pointer-events-none"
           style={{ zIndex: 5 }}
         >
-          {schema.relationships.map((rel, relIndex) => {
-            const pTable = visibleTables.find((t) => t.id === rel.primaryTableId);
-            const fTable = visibleTables.find((t) => t.id === rel.foreignTableId);
-            if (!pTable || !fTable) return null;
+          {(() => {
+            // 1. Precalcular lados de entrada/salida y agrupar extremos automáticos por (tableId, side)
+            // para distribuirlos uniformemente y que ninguna relación salga ni llegue al mismo punto.
+            type PreparedRel = {
+              rel: (typeof schema.relationships)[number];
+              pTable: Table;
+              fTable: Table;
+              isSelf: boolean;
+              startSide: AnchorSide;
+              endSide: AnchorSide;
+            };
 
-            const isSelf = pTable.id === fTable.id;
-            const { startSide, endSide } = isSelf
-              ? { startSide: 'right' as AnchorSide, endSide: 'top' as AnchorSide }
-              : getSmartSides(pTable, fTable);
-            const start = getTableAnchor(
-              pTable,
-              rel.primaryColumnId,
-              rel.startAnchor,
-              startSide
-            );
-            const end = getTableAnchor(
-              fTable,
-              rel.foreignColumnId,
-              rel.endAnchor,
-              endSide
-            );
+            const prepared: PreparedRel[] = [];
+            for (const rel of schema.relationships) {
+              const pTable = visibleTables.find((t) => t.id === rel.primaryTableId);
+              const fTable = visibleTables.find((t) => t.id === rel.foreignTableId);
+              if (!pTable || !fTable) continue;
+              const isSelf = pTable.id === fTable.id;
+              const { startSide, endSide } = isSelf
+                ? { startSide: 'right' as AnchorSide, endSide: 'top' as AnchorSide }
+                : getSmartSides(pTable, fTable);
+              prepared.push({ rel, pTable, fTable, isSelf, startSide, endSide });
+            }
 
-            // Separar carriles si hay varias relaciones compartiendo tablas para que no se pisen
-            const siblings = schema.relationships.filter(
-              (r) =>
-                (r.primaryTableId === rel.primaryTableId &&
-                  r.foreignTableId === rel.foreignTableId) ||
-                (r.primaryTableId === rel.foreignTableId &&
-                  r.foreignTableId === rel.primaryTableId) ||
-                r.foreignTableId === rel.foreignTableId
-            );
-            const laneIdx = siblings.findIndex((r) => r.id === rel.id);
-            const laneShift =
-              siblings.length > 1
-                ? (laneIdx - (siblings.length - 1) / 2) * 16
-                : ((relIndex % 3) - 1) * 6;
+            type PortEntry = {
+              key: string; // `${relId}:start` o `${relId}:end`
+              sortCoord: number;
+            };
+            const portGroups = new Map<string, PortEntry[]>();
+            const registerPort = (
+              table: Table,
+              side: AnchorSide,
+              key: string,
+              otherTable: Table,
+              hasManualAnchor: boolean
+            ) => {
+              if (hasManualAnchor) return;
+              const gKey = `${table.id}:${side}`;
+              if (!portGroups.has(gKey)) portGroups.set(gKey, []);
+              const isVerticalSide = side === 'left' || side === 'right';
+              const sortCoord = isVerticalSide
+                ? otherTable.y + getTableHeight(otherTable) / 2
+                : otherTable.x + TABLE_WIDTH / 2;
+              portGroups.get(gKey)!.push({ key, sortCoord });
+            };
 
-            const { d: pathD, midX, midY } = isSelf
-              ? buildSelfLoopPath(pTable, start, end, rel.controlOffset, laneShift)
-              : buildOrthogonalPath(start, end, rel.controlOffset, laneShift);
+            for (const item of prepared) {
+              registerPort(
+                item.pTable,
+                item.startSide,
+                `${item.rel.id}:start`,
+                item.fTable,
+                Boolean(item.rel.startAnchor)
+              );
+              registerPort(
+                item.fTable,
+                item.endSide,
+                `${item.rel.id}:end`,
+                item.pTable,
+                Boolean(item.rel.endAnchor)
+              );
+            }
+
+            const distributedOffset = new Map<string, number>();
+            for (const entries of portGroups.values()) {
+              if (entries.length <= 1) continue;
+              entries.sort((a, b) => a.sortCoord - b.sortCoord || a.key.localeCompare(b.key));
+              const n = entries.length;
+              entries.forEach((entry, idx) => {
+                // Repartir uniformemente entre 18% y 82% del borde de la tabla
+                const t = 0.18 + (idx / (n - 1)) * 0.64;
+                distributedOffset.set(entry.key, t);
+              });
+            }
+
+            return prepared.map((item, relIndex) => {
+              const { rel, pTable, fTable, isSelf, startSide, endSide } = item;
+
+              const startDist = distributedOffset.get(`${rel.id}:start`);
+              const endDist = distributedOffset.get(`${rel.id}:end`);
+
+              const start = getTableAnchor(
+                pTable,
+                rel.primaryColumnId,
+                rel.startAnchor ?? (startDist !== undefined ? { side: startSide, offset: startDist } : undefined),
+                startSide
+              );
+              const end = getTableAnchor(
+                fTable,
+                rel.foreignColumnId,
+                rel.endAnchor ?? (endDist !== undefined ? { side: endSide, offset: endDist } : undefined),
+                endSide
+              );
+
+              // Separar carriles si hay varias relaciones compartiendo tablas para que no se pisen
+              const siblings = prepared.filter(
+                (x) =>
+                  (x.rel.primaryTableId === rel.primaryTableId &&
+                    x.rel.foreignTableId === rel.foreignTableId) ||
+                  (x.rel.primaryTableId === rel.foreignTableId &&
+                    x.rel.foreignTableId === rel.primaryTableId) ||
+                  x.rel.foreignTableId === rel.foreignTableId
+              );
+              const laneIdx = siblings.findIndex((x) => x.rel.id === rel.id);
+              const laneShift =
+                siblings.length > 1
+                  ? (laneIdx - (siblings.length - 1) / 2) * 18
+                  : ((relIndex % 3) - 1) * 6;
+
+              const { d: pathD, midX, midY } = isSelf
+                ? buildSelfLoopPath(pTable, start, end, rel.controlOffset, laneShift)
+                : buildOrthogonalPath(start, end, rel.controlOffset, laneShift);
 
             const isSelected = selectedRelId === rel.id;
             const strokeColor = isSelected ? '#2563eb' : rel.color || '#475569';
@@ -1180,7 +1252,8 @@ export const Canvas: React.FC<CanvasProps> = ({
                 )}
               </g>
             );
-          })}
+            });
+          })()}
 
           {/* Línea de conexión en vivo */}
           {(dragState?.type === 'connect' || dragState?.type === 'connectTable') && (

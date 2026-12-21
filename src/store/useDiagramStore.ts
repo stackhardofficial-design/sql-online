@@ -556,67 +556,243 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
       commit((s) => {
         if (s.tables.length === 0) return s;
 
-        // 1. Calcular niveles topológicos según relaciones (padres a la izquierda, hijos a la derecha)
-        const level = new Map<string, number>();
-        for (const t of s.tables) level.set(t.id, 0);
+        const TABLE_W = 272;
+        const getH = (t: Table) =>
+          t.collapsed ? 44 : 44 + Math.max(1, t.columns.length) * 27;
 
-        for (let iter = 0; iter < s.tables.length; iter++) {
-          let changed = false;
-          for (const rel of s.relationships) {
-            if (rel.primaryTableId === rel.foreignTableId) continue;
-            const pLvl = level.get(rel.primaryTableId) ?? 0;
-            const fLvl = level.get(rel.foreignTableId) ?? 0;
-            if (fLvl <= pLvl) {
-              level.set(rel.foreignTableId, pLvl + 1);
-              changed = true;
+        const tableMap = new Map<string, Table>();
+        for (const t of s.tables) tableMap.set(t.id, t);
+
+        // 1. Construir aristas dirigidas (ref -> fk) sin self-loops
+        const outAdj = new Map<string, Set<string>>();
+        const inAdj = new Map<string, Set<string>>();
+        const undirAdj = new Map<string, Set<string>>();
+        for (const t of s.tables) {
+          outAdj.set(t.id, new Set());
+          inAdj.set(t.id, new Set());
+          undirAdj.set(t.id, new Set());
+        }
+
+        for (const rel of s.relationships) {
+          if (rel.primaryTableId === rel.foreignTableId) continue;
+          if (!tableMap.has(rel.primaryTableId) || !tableMap.has(rel.foreignTableId)) continue;
+
+          const fkInfo = getRelationshipFkInfo(rel);
+          const fromId = fkInfo ? fkInfo.refTableId : rel.primaryTableId;
+          const toId = fkInfo ? fkInfo.fkTableId : rel.foreignTableId;
+
+          outAdj.get(fromId)?.add(toId);
+          inAdj.get(toId)?.add(fromId);
+          undirAdj.get(fromId)?.add(toId);
+          undirAdj.get(toId)?.add(fromId);
+        }
+
+        // 2. Separar tablas aisladas (sin relaciones) de componentes conectadas
+        const isolated: Table[] = [];
+        const connectedIds = new Set<string>();
+        for (const t of s.tables) {
+          if ((undirAdj.get(t.id)?.size ?? 0) === 0) {
+            isolated.push(t);
+          } else {
+            connectedIds.add(t.id);
+          }
+        }
+
+        const visitedComp = new Set<string>();
+        const components: string[][] = [];
+        for (const id of connectedIds) {
+          if (visitedComp.has(id)) continue;
+          const comp: string[] = [];
+          const q: string[] = [id];
+          visitedComp.add(id);
+          while (q.length > 0) {
+            const curr = q.shift()!;
+            comp.push(curr);
+            for (const nb of undirAdj.get(curr) || []) {
+              if (!visitedComp.has(nb)) {
+                visitedComp.add(nb);
+                q.push(nb);
+              }
             }
           }
-          if (!changed) break;
+          components.push(comp);
         }
 
-        // 2. Agrupar tablas por nivel
-        const layers = new Map<number, Table[]>();
-        for (const t of s.tables) {
-          const l = level.get(t.id) ?? 0;
-          if (!layers.has(l)) layers.set(l, []);
-          layers.get(l)!.push(t);
-        }
+        // Ordenar componentes de mayor a menor tamaño
+        components.sort((a, b) => b.length - a.length);
 
-        const sortedLevels = Array.from(layers.keys()).sort((a, b) => a - b);
-
-        // 3. Ordenar dentro de cada nivel según la posición promedio de sus padres (minimiza cruces)
-        const yOrder = new Map<string, number>();
-        for (const lvl of sortedLevels) {
-          const group = layers.get(lvl)!;
-          if (lvl > 0) {
-            group.sort((a, b) => {
-              const avgParentY = (tableId: string) => {
-                const parents = s.relationships
-                  .filter((r) => r.foreignTableId === tableId)
-                  .map((r) => yOrder.get(r.primaryTableId))
-                  .filter((v): v is number => v !== undefined);
-                if (parents.length === 0) return 9999;
-                return parents.reduce((acc, v) => acc + v, 0) / parents.length;
-              };
-              return avgParentY(a.id) - avgParentY(b.id);
-            });
-          }
-          group.forEach((t, idx) => yOrder.set(t.id, idx));
-        }
-
-        // 4. Posicionar con espaciado generoso según altura real de cada tabla
         const posMap = new Map<string, { x: number; y: number }>();
-        const COL_GAP = 380;
-        const ROW_GAP = 64;
+        const START_X = 80;
+        let baseY = 80;
+        const ROW_GAP = 88;
+        const COMP_GAP = 120;
 
-        for (const lvl of sortedLevels) {
-          const group = layers.get(lvl)!;
-          let curY = 80;
-          const x = 80 + lvl * COL_GAP;
-          for (const t of group) {
-            posMap.set(t.id, { x, y: curY });
-            const h = t.collapsed ? 44 : 44 + Math.max(1, t.columns.length) * 27;
-            curY += h + ROW_GAP;
+        for (const comp of components) {
+          const compSet = new Set(comp);
+
+          // 3. Asignar niveles topológicos de forma segura ante ciclos (Kahn / BFS con ruptura de ciclo)
+          const level = new Map<string, number>();
+          const inDeg = new Map<string, number>();
+          for (const id of comp) {
+            let deg = 0;
+            for (const p of inAdj.get(id) || []) {
+              if (compSet.has(p)) deg++;
+            }
+            inDeg.set(id, deg);
+          }
+
+          const remaining = new Set(comp);
+          const queue: string[] = [];
+
+          const seedZeroIn = () => {
+            const zeros = Array.from(remaining).filter((id) => (inDeg.get(id) ?? 0) === 0);
+            if (zeros.length > 0) {
+              zeros.sort(
+                (a, b) => (outAdj.get(b)?.size ?? 0) - (outAdj.get(a)?.size ?? 0)
+              );
+              for (const z of zeros) {
+                level.set(z, level.get(z) ?? 0);
+                queue.push(z);
+                remaining.delete(z);
+              }
+              return true;
+            }
+            return false;
+          };
+
+          while (remaining.size > 0 || queue.length > 0) {
+            if (queue.length === 0) {
+              if (!seedZeroIn()) {
+                // Hay un ciclo: elegir el nodo restante con mayor (salida - entrada)
+                const pick = Array.from(remaining).sort((a, b) => {
+                  const scoreA = (outAdj.get(a)?.size ?? 0) - (inAdj.get(a)?.size ?? 0);
+                  const scoreB = (outAdj.get(b)?.size ?? 0) - (inAdj.get(b)?.size ?? 0);
+                  return scoreB - scoreA;
+                })[0];
+                level.set(pick, level.get(pick) ?? 0);
+                queue.push(pick);
+                remaining.delete(pick);
+              }
+              continue;
+            }
+
+            const curr = queue.shift()!;
+            const currLvl = level.get(curr) ?? 0;
+            for (const child of outAdj.get(curr) || []) {
+              if (!compSet.has(child)) continue;
+              if (!remaining.has(child)) continue;
+              const prev = level.get(child) ?? 0;
+              if (currLvl + 1 > prev) level.set(child, currLvl + 1);
+              const nextDeg = (inDeg.get(child) ?? 1) - 1;
+              inDeg.set(child, nextDeg);
+              if (nextDeg <= 0) {
+                queue.push(child);
+                remaining.delete(child);
+              }
+            }
+          }
+
+          // Agrupar en columnas por nivel
+          const layers = new Map<number, string[]>();
+          for (const id of comp) {
+            const l = level.get(id) ?? 0;
+            if (!layers.has(l)) layers.set(l, []);
+            layers.get(l)!.push(id);
+          }
+          const sortedLevels = Array.from(layers.keys()).sort((a, b) => a - b);
+
+          // 4. Ordenar dentro de cada columna con baricentro (4 pasadas ida/vuelta) para minimizar cruces
+          const rank = new Map<string, number>();
+          for (const lvl of sortedLevels) {
+            layers.get(lvl)!.forEach((id, idx) => rank.set(id, idx));
+          }
+
+          const sortByNeighbors = (group: string[], getNeighbors: (id: string) => string[]) => {
+            group.sort((a, b) => {
+              const avg = (id: string) => {
+                const nbs = getNeighbors(id)
+                  .map((nid) => rank.get(nid))
+                  .filter((v): v is number => v !== undefined);
+                if (nbs.length === 0) return rank.get(id) ?? 0;
+                return nbs.reduce((acc, v) => acc + v, 0) / nbs.length;
+              };
+              const diff = avg(a) - avg(b);
+              if (diff !== 0) return diff;
+              return (tableMap.get(a)?.name || '').localeCompare(tableMap.get(b)?.name || '');
+            });
+            group.forEach((id, idx) => rank.set(id, idx));
+          };
+
+          for (let pass = 0; pass < 4; pass++) {
+            for (const lvl of sortedLevels) {
+              sortByNeighbors(layers.get(lvl)!, (id) => Array.from(inAdj.get(id) || []));
+            }
+            for (let i = sortedLevels.length - 1; i >= 0; i--) {
+              const lvl = sortedLevels[i];
+              sortByNeighbors(layers.get(lvl)!, (id) => Array.from(outAdj.get(id) || []));
+            }
+          }
+
+          // 5. Calcular ancho dinámico de separación entre columnas según densidad de relaciones
+          const layerHeights = new Map<number, number>();
+          let maxLayerHeight = 0;
+          for (const lvl of sortedLevels) {
+            const group = layers.get(lvl)!;
+            const totalH =
+              group.reduce((acc, id) => acc + getH(tableMap.get(id)!), 0) +
+              Math.max(0, group.length - 1) * ROW_GAP;
+            layerHeights.set(lvl, totalH);
+            maxLayerHeight = Math.max(maxLayerHeight, totalH);
+          }
+
+          let curX = START_X;
+          for (let i = 0; i < sortedLevels.length; i++) {
+            const lvl = sortedLevels[i];
+            const group = layers.get(lvl)!;
+            const totalH = layerHeights.get(lvl) ?? 0;
+            // Centrar verticalmente cada columna respecto a la más alta
+            let curY = baseY + Math.round((maxLayerHeight - totalH) / 2);
+
+            for (const id of group) {
+              const t = tableMap.get(id)!;
+              posMap.set(id, {
+                x: Math.round(curX / 16) * 16,
+                y: Math.round(curY / 16) * 16,
+              });
+              curY += getH(t) + ROW_GAP;
+            }
+
+            // Gap extra si salen muchas aristas hacia el siguiente nivel
+            const nextLvlSet = new Set(layers.get(sortedLevels[i + 1]) || []);
+            let edgesToNext = 0;
+            for (const id of group) {
+              for (const nb of outAdj.get(id) || []) {
+                if (nextLvlSet.has(nb)) edgesToNext++;
+              }
+            }
+            const colGap = Math.max(150, 120 + edgesToNext * 18);
+            curX += TABLE_W + colGap;
+          }
+
+          baseY += maxLayerHeight + COMP_GAP;
+        }
+
+        // 6. Acomodar tablas aisladas en una cuadrícula ordenada al final
+        if (isolated.length > 0) {
+          isolated.sort((a, b) => a.name.localeCompare(b.name));
+          const cols = Math.max(2, Math.min(4, Math.ceil(Math.sqrt(isolated.length))));
+          let curY = baseY;
+          for (let i = 0; i < isolated.length; i += cols) {
+            const row = isolated.slice(i, i + cols);
+            let rowMaxH = 0;
+            row.forEach((t, colIdx) => {
+              posMap.set(t.id, {
+                x: Math.round((START_X + colIdx * (TABLE_W + 110)) / 16) * 16,
+                y: Math.round(curY / 16) * 16,
+              });
+              rowMaxH = Math.max(rowMaxH, getH(t));
+            });
+            curY += rowMaxH + ROW_GAP;
           }
         }
 
@@ -1426,11 +1602,45 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
         };
       }, recordHistory),
 
-    deleteRelationship: (id) =>
-      commit((s) => ({
-        ...s,
-        relationships: s.relationships.filter((r) => r.id !== id),
-      })),
+    deleteRelationship: (id) => {
+      commit((s) => {
+        const rel = s.relationships.find((r) => r.id === id);
+        if (!rel) return s;
+
+        const remainingRels = s.relationships.filter((r) => r.id !== id);
+        const fkInfo = getRelationshipFkInfo(rel);
+        let nextTables = s.tables;
+
+        // Si la relación tenía una columna FK o FKPK, eliminar esa columna SIN borrar la tabla
+        if (fkInfo) {
+          const stillUsed = remainingRels.some(
+            (r) =>
+              (r.primaryTableId === fkInfo.fkTableId && r.primaryColumnId === fkInfo.fkColumnId) ||
+              (r.foreignTableId === fkInfo.fkTableId && r.foreignColumnId === fkInfo.fkColumnId)
+          );
+
+          if (!stillUsed) {
+            nextTables = s.tables.map((t) =>
+              t.id === fkInfo.fkTableId
+                ? {
+                    ...t,
+                    columns: t.columns.filter((c) => c.id !== fkInfo.fkColumnId),
+                  }
+                : t
+            );
+          }
+        }
+
+        return {
+          ...s,
+          tables: nextTables,
+          relationships: remainingRels,
+        };
+      });
+      if (get().selectedRelId === id) {
+        set({ selectedRelId: null });
+      }
+    },
 
     swapRelationship: (id) =>
       commit((s) => ({
