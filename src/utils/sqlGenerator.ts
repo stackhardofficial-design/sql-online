@@ -1,0 +1,417 @@
+import type {
+  DatabaseDialect,
+  DiagramSchema,
+  SchemaProblem,
+} from '../types/schema';
+
+const PG_TYPES = [
+  'BIGINT',
+  'BIGSERIAL',
+  'BIT',
+  'BOOLEAN',
+  'BYTEA',
+  'CHAR',
+  'CIDR',
+  'DATE',
+  'DECIMAL',
+  'DOUBLE PRECISION',
+  'FLOAT',
+  'INET',
+  'INT',
+  'INTEGER',
+  'INTERVAL',
+  'JSON',
+  'JSONB',
+  'MACADDR',
+  'MONEY',
+  'NUMERIC',
+  'POINT',
+  'REAL',
+  'SERIAL',
+  'SMALLINT',
+  'SMALLSERIAL',
+  'STRING',
+  'TEXT',
+  'TIME',
+  'TIMESTAMP',
+  'TIMESTAMPTZ',
+  'TIMETZ',
+  'TSVECTOR',
+  'UUID',
+  'VARBIT',
+  'VARCHAR',
+  'VECTOR',
+  'XML',
+].sort((a, b) => a.localeCompare(b));
+
+const MYSQL_TYPES = [
+  'BIGINT',
+  'BINARY',
+  'BIT',
+  'BLOB',
+  'BOOLEAN',
+  'CHAR',
+  'DATE',
+  'DATETIME',
+  'DECIMAL',
+  'DOUBLE',
+  'ENUM',
+  'FLOAT',
+  'INT',
+  'JSON',
+  'LONGBLOB',
+  'LONGTEXT',
+  'MEDIUMBLOB',
+  'MEDIUMINT',
+  'MEDIUMTEXT',
+  'SET',
+  'SMALLINT',
+  'STRING',
+  'TEXT',
+  'TIME',
+  'TIMESTAMP',
+  'TINYINT',
+  'TINYTEXT',
+  'VARBINARY',
+  'VARCHAR',
+  'YEAR',
+].sort((a, b) => a.localeCompare(b));
+
+const SQLITE_TYPES = [
+  'BLOB',
+  'BOOLEAN',
+  'DATE',
+  'DATETIME',
+  'INT',
+  'INTEGER',
+  'NUMERIC',
+  'REAL',
+  'STRING',
+  'TEXT',
+  'VARCHAR',
+].sort((a, b) => a.localeCompare(b));
+
+const ALL_GENERIC_TYPES = Array.from(
+  new Set([...PG_TYPES, ...MYSQL_TYPES, ...SQLITE_TYPES])
+).sort((a, b) => a.localeCompare(b));
+
+export const DIALECT_TYPES: Record<DatabaseDialect, string[]> = {
+  postgresql: PG_TYPES,
+  mysql: MYSQL_TYPES,
+  sqlite: SQLITE_TYPES,
+  generic: ALL_GENERIC_TYPES,
+};
+
+export const SIZED_TYPES = new Set([
+  'STRING',
+  'VARCHAR',
+  'CHAR',
+  'DECIMAL',
+  'NUMERIC',
+  'BIT',
+  'VARBIT',
+  'BINARY',
+  'VARBINARY',
+]);
+
+function quoteId(name: string, dialect: DatabaseDialect): string {
+  const clean = name.trim() || 'unnamed';
+  if (dialect === 'mysql') return `\`${clean}\``;
+  return `"${clean}"`;
+}
+
+function formatColumnType(
+  type: string,
+  size: string | undefined,
+  autoIncrement: boolean,
+  dialect: DatabaseDialect
+): string {
+  const upper = type.trim().toUpperCase();
+  if (upper === 'STRING') {
+    if (dialect === 'sqlite') return 'TEXT';
+    return size ? `VARCHAR(${size})` : 'VARCHAR(255)';
+  }
+  if (dialect === 'postgresql' && autoIncrement) {
+    if (upper === 'BIGINT' || upper === 'BIGSERIAL') return 'BIGSERIAL';
+    if (upper === 'SMALLINT' || upper === 'SMALLSERIAL') return 'SMALLSERIAL';
+    return 'SERIAL';
+  }
+  if (size && SIZED_TYPES.has(upper)) {
+    return `${type}(${size})`;
+  }
+  return type;
+}
+
+export function generateSQL(schema: DiagramSchema): string {
+  const { dialect, sqlHeader, enums, tables, relationships } = schema;
+  const lines: string[] = [];
+
+  lines.push(`-- Generado por SQL Online (${dialect.toUpperCase()})`);
+  lines.push(`-- Diagrama: ${schema.name}`);
+  lines.push('');
+
+  if (sqlHeader.trim()) {
+    lines.push(sqlHeader.trim());
+    lines.push('');
+  }
+
+  // Enums en PostgreSQL
+  if (dialect === 'postgresql' && enums.length > 0) {
+    for (const en of enums) {
+      if (!en.name.trim() || en.values.length === 0) continue;
+      const vals = en.values.map((v) => `'${v.replace(/'/g, "''")}'`).join(', ');
+      lines.push(`CREATE TYPE ${quoteId(en.name, dialect)} AS ENUM (${vals});`);
+    }
+    lines.push('');
+  }
+
+  // Tablas
+  for (const table of tables) {
+    const tName = quoteId(table.name, dialect);
+    if (table.comment?.trim()) {
+      lines.push(`-- ${table.comment.trim()}`);
+    }
+    lines.push(`CREATE TABLE ${tName} (`);
+
+    const colDefs: string[] = [];
+    const pkCols = table.columns.filter((c) => c.primary).map((c) => quoteId(c.name, dialect));
+
+    for (const col of table.columns) {
+      const cName = quoteId(col.name, dialect);
+      const cType = formatColumnType(col.type, col.size, col.autoIncrement, dialect);
+      const parts = [`  ${cName} ${cType}`];
+
+      if (!col.nullable && !col.primary) parts.push('NOT NULL');
+      if (col.primary && pkCols.length === 1 && dialect === 'sqlite' && col.autoIncrement) {
+        parts.push('PRIMARY KEY AUTOINCREMENT');
+      } else if (dialect === 'mysql' && col.autoIncrement) {
+        parts.push('AUTO_INCREMENT');
+      }
+      if (col.unique && !col.primary) parts.push('UNIQUE');
+      if (col.defaultValue?.trim()) parts.push(`DEFAULT ${col.defaultValue.trim()}`);
+      if (col.check?.trim()) parts.push(`CHECK (${col.check.trim()})`);
+
+      colDefs.push(parts.join(' '));
+    }
+
+    if (pkCols.length > 0 && !(pkCols.length === 1 && dialect === 'sqlite' && table.columns.find((c) => c.primary)?.autoIncrement)) {
+      colDefs.push(`  PRIMARY KEY (${pkCols.join(', ')})`);
+    }
+
+    // En SQLite las FK van inline en CREATE TABLE
+    if (dialect === 'sqlite') {
+      const tableRels = relationships.filter((r) => r.foreignTableId === table.id);
+      for (const rel of tableRels) {
+        const pTable = tables.find((t) => t.id === rel.primaryTableId);
+        const pCol = pTable?.columns.find((c) => c.id === rel.primaryColumnId);
+        const fCol = table.columns.find((c) => c.id === rel.foreignColumnId);
+        if (pTable && pCol && fCol) {
+          colDefs.push(
+            `  FOREIGN KEY (${quoteId(fCol.name, dialect)}) REFERENCES ${quoteId(pTable.name, dialect)}(${quoteId(pCol.name, dialect)}) ON UPDATE ${rel.onUpdate} ON DELETE ${rel.onDelete}`
+          );
+        }
+      }
+    }
+
+    lines.push(colDefs.join(',\n'));
+    lines.push(');');
+
+    if (dialect === 'postgresql') {
+      if (table.comment?.trim()) {
+        lines.push(
+          `COMMENT ON TABLE ${tName} IS '${table.comment.trim().replace(/'/g, "''")}';`
+        );
+      }
+      for (const col of table.columns) {
+        if (col.comment?.trim()) {
+          lines.push(
+            `COMMENT ON COLUMN ${tName}.${quoteId(col.name, dialect)} IS '${col.comment.trim().replace(/'/g, "''")}';`
+          );
+        }
+      }
+    }
+
+    lines.push('');
+  }
+
+  // Foreign Keys con ALTER TABLE para PostgreSQL / MySQL
+  if (dialect !== 'sqlite' && relationships.length > 0) {
+    lines.push('-- Relaciones (Foreign Keys)');
+    for (const rel of relationships) {
+      const pTable = tables.find((t) => t.id === rel.primaryTableId);
+      const fTable = tables.find((t) => t.id === rel.foreignTableId);
+      const pCol = pTable?.columns.find((c) => c.id === rel.primaryColumnId);
+      const fCol = fTable?.columns.find((c) => c.id === rel.foreignColumnId);
+      if (!pTable || !fTable || !pCol || !fCol) continue;
+
+      const cName = quoteId(rel.name || `fk_${fTable.name}_${fCol.name}`, dialect);
+      lines.push(
+        `ALTER TABLE ${quoteId(fTable.name, dialect)} ADD CONSTRAINT ${cName} FOREIGN KEY (${quoteId(fCol.name, dialect)}) REFERENCES ${quoteId(pTable.name, dialect)} (${quoteId(pCol.name, dialect)}) ON UPDATE ${rel.onUpdate} ON DELETE ${rel.onDelete};`
+      );
+    }
+    lines.push('');
+  }
+
+  return lines.join('\n').trim() + '\n';
+}
+
+export function generateDBML(schema: DiagramSchema): string {
+  const lines: string[] = [];
+
+  for (const en of schema.enums) {
+    if (!en.name.trim()) continue;
+    lines.push(`Enum ${en.name} {`);
+    for (const v of en.values) {
+      lines.push(`  ${v}`);
+    }
+    lines.push('}');
+    lines.push('');
+  }
+
+  for (const table of schema.tables) {
+    lines.push(`Table ${table.name} {`);
+    for (const col of table.columns) {
+      const typeStr =
+        col.size && SIZED_TYPES.has(col.type.toUpperCase())
+          ? `${col.type.toLowerCase()}(${col.size})`
+          : col.type.toLowerCase();
+      const attrs: string[] = [];
+      if (col.primary) attrs.push('pk');
+      if (col.autoIncrement) attrs.push('increment');
+      if (col.unique && !col.primary) attrs.push('unique');
+      if (!col.nullable && !col.primary) attrs.push('not null');
+      if (col.defaultValue?.trim()) attrs.push(`default: '${col.defaultValue.trim()}'`);
+      if (col.comment?.trim()) attrs.push(`note: '${col.comment.trim()}'`);
+
+      const attrBlock = attrs.length > 0 ? ` [${attrs.join(', ')}]` : '';
+      lines.push(`  ${col.name} ${typeStr}${attrBlock}`);
+    }
+    if (table.comment?.trim()) {
+      lines.push(`  Note: '${table.comment.trim()}'`);
+    }
+    lines.push('}');
+    lines.push('');
+  }
+
+  for (const rel of schema.relationships) {
+    const pTable = schema.tables.find((t) => t.id === rel.primaryTableId);
+    const fTable = schema.tables.find((t) => t.id === rel.foreignTableId);
+    const pCol = pTable?.columns.find((c) => c.id === rel.primaryColumnId);
+    const fCol = fTable?.columns.find((c) => c.id === rel.foreignColumnId);
+    if (!pTable || !fTable || !pCol || !fCol) continue;
+
+    const op =
+      rel.cardinality === 'one_to_one'
+        ? '-'
+        : rel.cardinality === 'one_to_many'
+          ? '<'
+          : '>';
+    lines.push(
+      `Ref: ${pTable.name}.${pCol.name} ${op} ${fTable.name}.${fCol.name} [delete: ${rel.onDelete.toLowerCase()}, update: ${rel.onUpdate.toLowerCase()}]`
+    );
+  }
+
+  return lines.join('\n').trim() + '\n';
+}
+
+export function generateMermaid(schema: DiagramSchema): string {
+  const lines: string[] = ['erDiagram'];
+  for (const table of schema.tables) {
+    lines.push(`  ${table.name || 'unnamed'} {`);
+    for (const col of table.columns) {
+      const keys: string[] = [];
+      if (col.primary) keys.push('PK');
+      const isFk = schema.relationships.some(
+        (r) => r.foreignTableId === table.id && r.foreignColumnId === col.id
+      );
+      if (isFk) keys.push('FK');
+      const keyStr = keys.length > 0 ? ` ${keys.join(',')}` : '';
+      lines.push(`    ${col.type} ${col.name || 'col'}${keyStr}`);
+    }
+    lines.push('  }');
+  }
+  for (const rel of schema.relationships) {
+    const pTable = schema.tables.find((t) => t.id === rel.primaryTableId);
+    const fTable = schema.tables.find((t) => t.id === rel.foreignTableId);
+    if (!pTable || !fTable) continue;
+    const sym =
+      rel.cardinality === 'one_to_one'
+        ? '||--||'
+        : rel.cardinality === 'one_to_many'
+          ? '||--o{'
+          : rel.cardinality === 'many_to_many'
+            ? '}o--o{'
+            : '}o--||';
+    lines.push(`  ${pTable.name} ${sym} ${fTable.name} : "${rel.name || 'rel'}"`);
+  }
+  return lines.join('\n');
+}
+
+export function validateSchema(schema: DiagramSchema): SchemaProblem[] {
+  const problems: SchemaProblem[] = [];
+  const tableNames = new Map<string, number>();
+
+  for (const table of schema.tables) {
+    const tName = table.name.trim();
+    if (!tName) {
+      problems.push({
+        id: `t-empty-${table.id}`,
+        severity: 'error',
+        message: 'Hay una tabla sin nombre.',
+        entityId: table.id,
+      });
+    } else {
+      tableNames.set(tName.toLowerCase(), (tableNames.get(tName.toLowerCase()) || 0) + 1);
+    }
+
+    if (table.columns.length === 0) {
+      problems.push({
+        id: `t-nocols-${table.id}`,
+        severity: 'warning',
+        message: `La tabla "${tName || 'sin nombre'}" no tiene columnas.`,
+        entityId: table.id,
+      });
+    } else if (!table.columns.some((c) => c.primary)) {
+      problems.push({
+        id: `t-nopk-${table.id}`,
+        severity: 'warning',
+        message: `La tabla "${tName || 'sin nombre'}" no tiene Primary Key (PK).`,
+        entityId: table.id,
+      });
+    }
+
+    const colNames = new Set<string>();
+    for (const col of table.columns) {
+      const cName = col.name.trim();
+      if (!cName) {
+        problems.push({
+          id: `c-empty-${col.id}`,
+          severity: 'error',
+          message: `Columna sin nombre en la tabla "${tName || 'sin nombre'}".`,
+          entityId: table.id,
+        });
+      } else if (colNames.has(cName.toLowerCase())) {
+        problems.push({
+          id: `c-dup-${col.id}`,
+          severity: 'error',
+          message: `Columna duplicada "${cName}" en la tabla "${tName}".`,
+          entityId: table.id,
+        });
+      } else {
+        colNames.add(cName.toLowerCase());
+      }
+    }
+  }
+
+  for (const [name, count] of tableNames.entries()) {
+    if (count > 1) {
+      problems.push({
+        id: `t-dup-${name}`,
+        severity: 'error',
+        message: `Nombre de tabla duplicado: "${name}".`,
+      });
+    }
+  }
+
+  return problems;
+}

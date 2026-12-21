@@ -1,0 +1,371 @@
+import React, { useState } from 'react';
+import { X, Link2, Sparkles, Trash2 } from 'lucide-react';
+import { useDiagramStore } from '../store/useDiagramStore';
+import type { Cardinality, ReferentialAction } from '../types/schema';
+
+interface RelationshipModalProps {
+  fromTableId: string;
+  toTableId: string;
+  editingRelId?: string;
+  onClose: () => void;
+}
+
+const ACTIONS: ReferentialAction[] = [
+  'CASCADE',
+  'RESTRICT',
+  'SET NULL',
+  'NO ACTION',
+  'SET DEFAULT',
+];
+
+export const RelationshipModal: React.FC<RelationshipModalProps> = ({
+  fromTableId,
+  toTableId,
+  editingRelId,
+  onClose,
+}) => {
+  const {
+    schema,
+    addRelationship,
+    updateRelationship,
+    deleteRelationship,
+    createManyToManyRelationship,
+    convertRelationshipToManyToMany,
+  } = useDiagramStore();
+
+  const existingRel = editingRelId
+    ? schema.relationships.find((r) => r.id === editingRelId)
+    : undefined;
+
+  const fromTable = schema.tables.find(
+    (t) => t.id === (existingRel ? existingRel.primaryTableId : fromTableId)
+  );
+  const toTable = schema.tables.find(
+    (t) => t.id === (existingRel ? existingRel.foreignTableId : toTableId)
+  );
+
+  const defaultPrimaryCol =
+    existingRel?.primaryColumnId ||
+    fromTable?.columns.find((c) => c.primary)?.id ||
+    fromTable?.columns[0]?.id ||
+    '';
+  const defaultTargetPkCol =
+    toTable?.columns.find((c) => c.primary)?.id || toTable?.columns[0]?.id || '';
+
+  const suggestedFkName = `${(fromTable?.name || 'ref').replace(/s$/i, '')}_id`;
+  const existingFkCol = toTable?.columns.find(
+    (c) => c.name.toLowerCase() === suggestedFkName.toLowerCase()
+  );
+
+  const [relName, setRelName] = useState(existingRel?.name || '');
+  const [primaryColId, setPrimaryColId] = useState(defaultPrimaryCol);
+  const [targetPkColId, setTargetPkColId] = useState(defaultTargetPkCol);
+  const [foreignMode, setForeignMode] = useState<'new' | string>(
+    existingRel
+      ? existingRel.foreignColumnId
+      : existingFkCol
+        ? existingFkCol.id
+        : 'new'
+  );
+  const [newColName, setNewColName] = useState(suggestedFkName);
+  const [cardinality, setCardinality] = useState<Cardinality>(
+    existingRel?.cardinality || 'one_to_many'
+  );
+  const [onDelete, setOnDelete] = useState<ReferentialAction>(
+    existingRel?.onDelete || 'CASCADE'
+  );
+  const [onUpdate, setOnUpdate] = useState<ReferentialAction>(
+    existingRel?.onUpdate || 'CASCADE'
+  );
+
+  if (!fromTable || !toTable) return null;
+
+  const isManyToMany = cardinality === 'many_to_many';
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!primaryColId) return;
+
+    if (existingRel) {
+      if (isManyToMany) {
+        convertRelationshipToManyToMany(
+          existingRel.id,
+          primaryColId,
+          targetPkColId,
+          { onDelete, onUpdate }
+        );
+      } else {
+        updateRelationship(existingRel.id, {
+          name: relName.trim() || existingRel.name,
+          primaryColumnId: primaryColId,
+          foreignColumnId:
+            foreignMode === 'new' ? existingRel.foreignColumnId : foreignMode,
+          cardinality,
+          onDelete,
+          onUpdate,
+        });
+      }
+      onClose();
+      return;
+    }
+
+    if (isManyToMany) {
+      if (!targetPkColId) return;
+      createManyToManyRelationship(fromTable.id, primaryColId, toTable.id, targetPkColId, {
+        onDelete,
+        onUpdate,
+      });
+      onClose();
+      return;
+    }
+
+    if (foreignMode === 'new') {
+      const cleanName = newColName.trim() || suggestedFkName;
+      addRelationship(fromTable.id, primaryColId, toTable.id, '', {
+        cardinality,
+        onDelete,
+        onUpdate,
+        newForeignColName: cleanName,
+      });
+    } else {
+      addRelationship(fromTable.id, primaryColId, toTable.id, foreignMode, {
+        cardinality,
+        onDelete,
+        onUpdate,
+      });
+    }
+    onClose();
+  };
+
+  return (
+    <div
+      onClick={onClose}
+      onMouseDown={(e) => e.stopPropagation()}
+      className="fixed inset-0 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4 z-50"
+    >
+      <form
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={handleSubmit}
+        className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl overflow-hidden"
+      >
+        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <div className="flex items-center gap-2 text-sm font-bold text-slate-800 dark:text-slate-100">
+            <Link2 className="w-4 h-4 text-blue-600" />
+            {existingRel ? 'Editar Relación' : 'Nueva Relación'}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-4 space-y-3 text-xs">
+          {/* Resumen visual */}
+          <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/70 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700">
+            <span className="font-bold text-slate-800 dark:text-slate-100 truncate">
+              {fromTable.name}
+            </span>
+            <span className="text-blue-600 dark:text-blue-400 font-mono font-bold shrink-0">
+              {cardinality === 'one_to_one'
+                ? '1 ── 1'
+                : cardinality === 'one_to_many'
+                  ? '1 ── N'
+                  : cardinality === 'many_to_many'
+                    ? 'N ── N'
+                    : 'N ── 1'}
+            </span>
+            <span className="font-bold text-slate-800 dark:text-slate-100 truncate">
+              {toTable.name}
+            </span>
+          </div>
+
+          {existingRel && !isManyToMany && (
+            <div>
+              <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                Nombre de la restricción (FK)
+              </label>
+              <input
+                value={relName}
+                onChange={(e) => setRelName(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 outline-none focus:border-blue-500 font-mono"
+              />
+            </div>
+          )}
+
+          {/* Columna origen */}
+          <div>
+            <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+              Columna en <span className="font-bold">{fromTable.name}</span>
+            </label>
+            <select
+              value={primaryColId}
+              onChange={(e) => setPrimaryColId(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500"
+            >
+              {fromTable.columns.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.type}) {c.primary ? '— PK' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Columna destino (cambia si es N:N) */}
+          {isManyToMany ? (
+            <>
+              <div>
+                <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                  Columna en <span className="font-bold">{toTable.name}</span>
+                </label>
+                <select
+                  value={targetPkColId}
+                  onChange={(e) => setTargetPkColId(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500"
+                >
+                  {toTable.columns.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.type}) {c.primary ? '— PK' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-start gap-2 p-2.5 rounded-lg bg-violet-50 dark:bg-violet-950/50 border border-violet-200 dark:border-violet-800 text-violet-800 dark:text-violet-200">
+                <Sparkles className="w-4 h-4 shrink-0 mt-0.5 text-violet-600 dark:text-violet-400" />
+                <div className="text-[11px] leading-snug">
+                  Se creará en automático la tabla intermedia{' '}
+                  <span className="font-mono font-bold">
+                    {fromTable.name}
+                    {toTable.name}
+                  </span>{' '}
+                  en medio con sus dos Foreign Keys como PK compuesta.
+                </div>
+              </div>
+            </>
+          ) : (
+            <div>
+              <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                Columna FK en <span className="font-bold">{toTable.name}</span> (Destino)
+              </label>
+              <select
+                value={foreignMode}
+                onChange={(e) => setForeignMode(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500"
+              >
+                {!existingRel && (
+                  <option value="new">+ Crear nueva columna FK automáticamente</option>
+                )}
+                {toTable.columns.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {existingRel ? `${c.name} (${c.type})` : `Usar existente: ${c.name} (${c.type})`}
+                  </option>
+                ))}
+              </select>
+
+              {!existingRel && foreignMode === 'new' && (
+                <input
+                  value={newColName}
+                  onChange={(e) => setNewColName(e.target.value)}
+                  placeholder="Nombre de la nueva columna FK"
+                  className="mt-1.5 w-full px-2.5 py-1.5 rounded-md border border-blue-400 dark:border-blue-600 bg-blue-50/40 dark:bg-slate-800 text-slate-800 dark:text-slate-100 outline-none"
+                />
+              )}
+            </div>
+          )}
+
+          {/* Cardinalidad + Acciones */}
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                Cardinalidad
+              </label>
+              <select
+                value={cardinality}
+                onChange={(e) => setCardinality(e.target.value as Cardinality)}
+                className="w-full px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+              >
+                <option value="one_to_many">1 : N</option>
+                <option value="one_to_one">1 : 1</option>
+                <option value="many_to_one">N : 1</option>
+                <option value="many_to_many">N : N</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                On Delete
+              </label>
+              <select
+                value={onDelete}
+                onChange={(e) => setOnDelete(e.target.value as ReferentialAction)}
+                className="w-full px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+              >
+                {ACTIONS.map((a) => (
+                  <option key={a} value={a}>
+                    {a}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                On Update
+              </label>
+              <select
+                value={onUpdate}
+                onChange={(e) => setOnUpdate(e.target.value as ReferentialAction)}
+                className="w-full px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+              >
+                {ACTIONS.map((a) => (
+                  <option key={a} value={a}>
+                    {a}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          {existingRel ? (
+            <button
+              type="button"
+              onClick={() => {
+                deleteRelationship(existingRel.id);
+                onClose();
+              }}
+              className="px-2.5 py-1.5 text-xs font-medium rounded-md text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 flex items-center gap-1 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Eliminar
+            </button>
+          ) : (
+            <span />
+          )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={!primaryColId || (isManyToMany && !targetPkColId)}
+              className="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white cursor-pointer"
+            >
+              {isManyToMany
+                ? 'Crear tabla intermedia'
+                : existingRel
+                  ? 'Guardar cambios'
+                  : 'Crear relación'}
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+};

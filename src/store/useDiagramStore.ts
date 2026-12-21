@@ -1,0 +1,1180 @@
+import { create } from 'zustand';
+import type {
+  Cardinality,
+  Column,
+  DatabaseDialect,
+  DiagramSchema,
+  EnumItem,
+  NoteItem,
+  ReferentialAction,
+  Relationship,
+  SubjectArea,
+  Table,
+} from '../types/schema';
+
+const STORAGE_KEY = 'sql-online-diagram-v1';
+
+const TABLE_COLORS = [
+  '#3b82f6',
+  '#10b981',
+  '#8b5cf6',
+  '#f59e0b',
+  '#ef4444',
+  '#06b6d4',
+  '#ec4899',
+  '#6366f1',
+];
+
+export function uid(): string {
+  return Math.random().toString(36).slice(2, 10);
+}
+
+export function createSampleSchema(dialect: DatabaseDialect = 'postgresql'): DiagramSchema {
+  const usersId = 'tbl_users';
+  const ordersId = 'tbl_orders';
+  const productsId = 'tbl_products';
+  const itemsId = 'tbl_order_items';
+
+  return {
+    id: uid(),
+    name: 'Startup MVP Schema',
+    dialect,
+    sqlHeader: '-- Esquema inicial del proyecto',
+    updatedAt: new Date().toISOString(),
+    enums: [
+      {
+        id: 'enum_order_status',
+        name: 'order_status',
+        values: ['pending', 'paid', 'shipped', 'cancelled'],
+      },
+    ],
+    areas: [
+      {
+        id: 'area_core',
+        name: 'Core Ventas',
+        x: 60,
+        y: 60,
+        width: 760,
+        height: 520,
+        color: '#3b82f6',
+        visible: true,
+      },
+    ],
+    notes: [
+      {
+        id: 'note_1',
+        title: 'Regla de negocio',
+        content: 'Cada pedido pertenece a un usuario y tiene 1 o más ítems.',
+        x: 860,
+        y: 90,
+        color: '#fef08a',
+      },
+    ],
+    tables: [
+      {
+        id: usersId,
+        name: 'users',
+        x: 100,
+        y: 110,
+        color: '#3b82f6',
+        visible: true,
+        columns: [
+          {
+            id: 'c_u_id',
+            name: 'id',
+            type: dialect === 'mysql' ? 'INT' : 'INTEGER',
+            nullable: false,
+            primary: true,
+            unique: true,
+            autoIncrement: true,
+          },
+          {
+            id: 'c_u_email',
+            name: 'email',
+            type: 'VARCHAR',
+            size: '255',
+            nullable: false,
+            primary: false,
+            unique: true,
+            autoIncrement: false,
+          },
+          {
+            id: 'c_u_name',
+            name: 'full_name',
+            type: 'VARCHAR',
+            size: '120',
+            nullable: false,
+            primary: false,
+            unique: false,
+            autoIncrement: false,
+          },
+          {
+            id: 'c_u_created',
+            name: 'created_at',
+            type: dialect === 'sqlite' ? 'TEXT' : 'TIMESTAMP',
+            nullable: false,
+            primary: false,
+            unique: false,
+            autoIncrement: false,
+            defaultValue: dialect === 'sqlite' ? 'CURRENT_TIMESTAMP' : 'NOW()',
+          },
+        ],
+      },
+      {
+        id: ordersId,
+        name: 'orders',
+        x: 470,
+        y: 110,
+        color: '#10b981',
+        visible: true,
+        columns: [
+          {
+            id: 'c_o_id',
+            name: 'id',
+            type: dialect === 'mysql' ? 'INT' : 'INTEGER',
+            nullable: false,
+            primary: true,
+            unique: true,
+            autoIncrement: true,
+          },
+          {
+            id: 'c_o_user_id',
+            name: 'user_id',
+            type: dialect === 'mysql' ? 'INT' : 'INTEGER',
+            nullable: false,
+            primary: false,
+            unique: false,
+            autoIncrement: false,
+          },
+          {
+            id: 'c_o_total',
+            name: 'total',
+            type: dialect === 'sqlite' ? 'REAL' : 'DECIMAL',
+            size: dialect === 'sqlite' ? undefined : '10,2',
+            nullable: false,
+            primary: false,
+            unique: false,
+            autoIncrement: false,
+            defaultValue: '0',
+          },
+          {
+            id: 'c_o_status',
+            name: 'status',
+            type: 'VARCHAR',
+            size: '30',
+            nullable: false,
+            primary: false,
+            unique: false,
+            autoIncrement: false,
+            defaultValue: "'pending'",
+          },
+        ],
+      },
+      {
+        id: productsId,
+        name: 'products',
+        x: 100,
+        y: 370,
+        color: '#8b5cf6',
+        visible: true,
+        columns: [
+          {
+            id: 'c_p_id',
+            name: 'id',
+            type: dialect === 'mysql' ? 'INT' : 'INTEGER',
+            nullable: false,
+            primary: true,
+            unique: true,
+            autoIncrement: true,
+          },
+          {
+            id: 'c_p_title',
+            name: 'title',
+            type: 'VARCHAR',
+            size: '160',
+            nullable: false,
+            primary: false,
+            unique: false,
+            autoIncrement: false,
+          },
+          {
+            id: 'c_p_price',
+            name: 'price',
+            type: dialect === 'sqlite' ? 'REAL' : 'DECIMAL',
+            size: dialect === 'sqlite' ? undefined : '10,2',
+            nullable: false,
+            primary: false,
+            unique: false,
+            autoIncrement: false,
+          },
+        ],
+      },
+      {
+        id: itemsId,
+        name: 'order_items',
+        x: 470,
+        y: 370,
+        color: '#f59e0b',
+        visible: true,
+        columns: [
+          {
+            id: 'c_oi_id',
+            name: 'id',
+            type: dialect === 'mysql' ? 'INT' : 'INTEGER',
+            nullable: false,
+            primary: true,
+            unique: true,
+            autoIncrement: true,
+          },
+          {
+            id: 'c_oi_order_id',
+            name: 'order_id',
+            type: dialect === 'mysql' ? 'INT' : 'INTEGER',
+            nullable: false,
+            primary: false,
+            unique: false,
+            autoIncrement: false,
+          },
+          {
+            id: 'c_oi_product_id',
+            name: 'product_id',
+            type: dialect === 'mysql' ? 'INT' : 'INTEGER',
+            nullable: false,
+            primary: false,
+            unique: false,
+            autoIncrement: false,
+          },
+          {
+            id: 'c_oi_qty',
+            name: 'quantity',
+            type: dialect === 'mysql' ? 'INT' : 'INTEGER',
+            nullable: false,
+            primary: false,
+            unique: false,
+            autoIncrement: false,
+            defaultValue: '1',
+          },
+        ],
+      },
+    ],
+    relationships: [
+      {
+        id: 'rel_orders_users',
+        name: 'fk_orders_user_id_users',
+        primaryTableId: usersId,
+        primaryColumnId: 'c_u_id',
+        foreignTableId: ordersId,
+        foreignColumnId: 'c_o_user_id',
+        cardinality: 'one_to_many',
+        onUpdate: 'CASCADE',
+        onDelete: 'CASCADE',
+      },
+      {
+        id: 'rel_items_orders',
+        name: 'fk_order_items_order_id_orders',
+        primaryTableId: ordersId,
+        primaryColumnId: 'c_o_id',
+        foreignTableId: itemsId,
+        foreignColumnId: 'c_oi_order_id',
+        cardinality: 'one_to_many',
+        onUpdate: 'CASCADE',
+        onDelete: 'CASCADE',
+      },
+      {
+        id: 'rel_items_products',
+        name: 'fk_order_items_product_id_products',
+        primaryTableId: productsId,
+        primaryColumnId: 'c_p_id',
+        foreignTableId: itemsId,
+        foreignColumnId: 'c_oi_product_id',
+        cardinality: 'one_to_many',
+        onUpdate: 'CASCADE',
+        onDelete: 'RESTRICT',
+      },
+    ],
+  };
+}
+
+function loadInitialSchema(): DiagramSchema {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      return JSON.parse(raw) as DiagramSchema;
+    }
+  } catch {
+    // ignore corrupted localStorage
+  }
+  return createSampleSchema('postgresql');
+}
+
+function persistSchema(schema: DiagramSchema) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(schema));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export type SidebarTab =
+  | 'tables'
+  | 'relationships'
+  | 'areas'
+  | 'notes'
+  | 'enums'
+  | 'sqlHeader';
+
+interface DiagramStore {
+  schema: DiagramSchema;
+  past: DiagramSchema[];
+  future: DiagramSchema[];
+
+  // UI state
+  theme: 'light' | 'dark';
+  sidebarOpen: boolean;
+  propertiesOpen: boolean;
+  problemsOpen: boolean;
+  sidebarTab: SidebarTab;
+  sidebarMode: 'structure' | 'code';
+  selectedTableId: string | null;
+  selectedRelId: string | null;
+  zoom: number;
+  panX: number;
+  panY: number;
+  showGrid: boolean;
+  snapToGrid: boolean;
+  showCardinality: boolean;
+  showDatatypes: boolean;
+
+  // History
+  undo: () => void;
+  redo: () => void;
+
+  // UI setters
+  setTheme: (theme: 'light' | 'dark') => void;
+  toggleTheme: () => void;
+  setSidebarOpen: (open: boolean) => void;
+  setPropertiesOpen: (open: boolean) => void;
+  setProblemsOpen: (open: boolean) => void;
+  setSidebarTab: (tab: SidebarTab) => void;
+  setSidebarMode: (mode: 'structure' | 'code') => void;
+  setSelectedTableId: (id: string | null) => void;
+  setSelectedRelId: (id: string | null) => void;
+  setZoom: (zoom: number) => void;
+  setPan: (x: number, y: number) => void;
+  resetView: () => void;
+  toggleGrid: () => void;
+  toggleSnapToGrid: () => void;
+  toggleCardinality: () => void;
+  toggleDatatypes: () => void;
+
+  // Schema mutations
+  setDiagramName: (name: string) => void;
+  setDialect: (dialect: DatabaseDialect) => void;
+  setSqlHeader: (header: string) => void;
+  loadSchema: (schema: DiagramSchema, recordHistory?: boolean) => void;
+  createBlank: (dialect: DatabaseDialect) => void;
+  autoArrange: () => void;
+
+  // Tables
+  addTable: (x?: number, y?: number) => string;
+  updateTable: (id: string, patch: Partial<Table>, recordHistory?: boolean) => void;
+  deleteTable: (id: string) => void;
+  moveTable: (id: string, x: number, y: number) => void;
+
+  // Columns
+  addColumn: (tableId: string) => void;
+  updateColumn: (tableId: string, colId: string, patch: Partial<Column>) => void;
+  deleteColumn: (tableId: string, colId: string) => void;
+
+  // Relationships
+  addRelationship: (
+    primaryTableId: string,
+    primaryColumnId: string,
+    foreignTableId: string,
+    foreignColumnId: string,
+    options?: {
+      cardinality?: Cardinality;
+      onUpdate?: ReferentialAction;
+      onDelete?: ReferentialAction;
+      newForeignColName?: string;
+    }
+  ) => void;
+  createManyToManyRelationship: (
+    tableAId: string,
+    colAId: string,
+    tableBId: string,
+    colBId: string,
+    options?: {
+      onUpdate?: ReferentialAction;
+      onDelete?: ReferentialAction;
+    }
+  ) => void;
+  convertRelationshipToManyToMany: (
+    relId: string,
+    colAId?: string,
+    colBId?: string,
+    options?: {
+      onUpdate?: ReferentialAction;
+      onDelete?: ReferentialAction;
+    }
+  ) => void;
+  updateRelationship: (
+    id: string,
+    patch: Partial<Relationship>,
+    recordHistory?: boolean
+  ) => void;
+  deleteRelationship: (id: string) => void;
+  swapRelationship: (id: string) => void;
+  autoConnectForeignKeys: () => number;
+
+  // Notes, Areas, Enums
+  addNote: (x?: number, y?: number) => void;
+  updateNote: (id: string, patch: Partial<NoteItem>, recordHistory?: boolean) => void;
+  deleteNote: (id: string) => void;
+
+  addArea: () => void;
+  updateArea: (id: string, patch: Partial<SubjectArea>, recordHistory?: boolean) => void;
+  deleteArea: (id: string) => void;
+
+  addEnum: () => void;
+  updateEnum: (id: string, patch: Partial<EnumItem>) => void;
+  deleteEnum: (id: string) => void;
+}
+
+export const useDiagramStore = create<DiagramStore>((set, get) => {
+  const commit = (updater: (prev: DiagramSchema) => DiagramSchema, recordHistory = true) => {
+    set((state) => {
+      const next = {
+        ...updater(state.schema),
+        updatedAt: new Date().toISOString(),
+      };
+      persistSchema(next);
+      return {
+        schema: next,
+        past: recordHistory ? [...state.past.slice(-39), state.schema] : state.past,
+        future: recordHistory ? [] : state.future,
+      };
+    });
+  };
+
+  return {
+    schema: loadInitialSchema(),
+    past: [],
+    future: [],
+
+    theme: 'light',
+    sidebarOpen: true,
+    propertiesOpen: true,
+    problemsOpen: false,
+    sidebarTab: 'tables',
+    sidebarMode: 'structure',
+    selectedTableId: null,
+    selectedRelId: null,
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    showGrid: true,
+    snapToGrid: true,
+    showCardinality: true,
+    showDatatypes: true,
+
+    undo: () =>
+      set((state) => {
+        if (state.past.length === 0) return state;
+        const previous = state.past[state.past.length - 1];
+        persistSchema(previous);
+        return {
+          schema: previous,
+          past: state.past.slice(0, -1),
+          future: [state.schema, ...state.future],
+        };
+      }),
+
+    redo: () =>
+      set((state) => {
+        if (state.future.length === 0) return state;
+        const next = state.future[0];
+        persistSchema(next);
+        return {
+          schema: next,
+          past: [...state.past, state.schema],
+          future: state.future.slice(1),
+        };
+      }),
+
+    setTheme: (theme) => set({ theme }),
+    toggleTheme: () => set((s) => ({ theme: s.theme === 'light' ? 'dark' : 'light' })),
+    setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
+    setPropertiesOpen: (propertiesOpen) => set({ propertiesOpen }),
+    setProblemsOpen: (problemsOpen) => set({ problemsOpen }),
+    setSidebarTab: (sidebarTab) => set({ sidebarTab }),
+    setSidebarMode: (sidebarMode) => set({ sidebarMode }),
+    setSelectedTableId: (selectedTableId) => set({ selectedTableId, selectedRelId: null }),
+    setSelectedRelId: (selectedRelId) => set({ selectedRelId }),
+    setZoom: (zoom) => set({ zoom: Math.min(3, Math.max(0.25, zoom)) }),
+    setPan: (panX, panY) => set({ panX, panY }),
+    resetView: () => set({ zoom: 1, panX: 0, panY: 0 }),
+    toggleGrid: () => set((s) => ({ showGrid: !s.showGrid })),
+    toggleSnapToGrid: () => set((s) => ({ snapToGrid: !s.snapToGrid })),
+    toggleCardinality: () => set((s) => ({ showCardinality: !s.showCardinality })),
+    toggleDatatypes: () => set((s) => ({ showDatatypes: !s.showDatatypes })),
+
+    setDiagramName: (name) => commit((s) => ({ ...s, name })),
+    setDialect: (dialect) => commit((s) => ({ ...s, dialect })),
+    setSqlHeader: (sqlHeader) => commit((s) => ({ ...s, sqlHeader })),
+    loadSchema: (schema, recordHistory = true) => {
+      persistSchema(schema);
+      set((s) => ({
+        schema,
+        past: recordHistory ? [...s.past.slice(-39), s.schema] : s.past,
+        future: recordHistory ? [] : s.future,
+      }));
+    },
+    createBlank: (dialect) =>
+      commit(() => ({
+        id: uid(),
+        name: 'Untitled Diagram',
+        dialect,
+        sqlHeader: '',
+        tables: [],
+        relationships: [],
+        notes: [],
+        areas: [],
+        enums: [],
+        updatedAt: new Date().toISOString(),
+      })),
+
+    autoArrange: () =>
+      commit((s) => {
+        if (s.tables.length === 0) return s;
+
+        // 1. Calcular niveles topológicos según relaciones (padres a la izquierda, hijos a la derecha)
+        const level = new Map<string, number>();
+        for (const t of s.tables) level.set(t.id, 0);
+
+        for (let iter = 0; iter < s.tables.length; iter++) {
+          let changed = false;
+          for (const rel of s.relationships) {
+            if (rel.primaryTableId === rel.foreignTableId) continue;
+            const pLvl = level.get(rel.primaryTableId) ?? 0;
+            const fLvl = level.get(rel.foreignTableId) ?? 0;
+            if (fLvl <= pLvl) {
+              level.set(rel.foreignTableId, pLvl + 1);
+              changed = true;
+            }
+          }
+          if (!changed) break;
+        }
+
+        // 2. Agrupar tablas por nivel
+        const layers = new Map<number, Table[]>();
+        for (const t of s.tables) {
+          const l = level.get(t.id) ?? 0;
+          if (!layers.has(l)) layers.set(l, []);
+          layers.get(l)!.push(t);
+        }
+
+        const sortedLevels = Array.from(layers.keys()).sort((a, b) => a - b);
+
+        // 3. Ordenar dentro de cada nivel según la posición promedio de sus padres (minimiza cruces)
+        const yOrder = new Map<string, number>();
+        for (const lvl of sortedLevels) {
+          const group = layers.get(lvl)!;
+          if (lvl > 0) {
+            group.sort((a, b) => {
+              const avgParentY = (tableId: string) => {
+                const parents = s.relationships
+                  .filter((r) => r.foreignTableId === tableId)
+                  .map((r) => yOrder.get(r.primaryTableId))
+                  .filter((v): v is number => v !== undefined);
+                if (parents.length === 0) return 9999;
+                return parents.reduce((acc, v) => acc + v, 0) / parents.length;
+              };
+              return avgParentY(a.id) - avgParentY(b.id);
+            });
+          }
+          group.forEach((t, idx) => yOrder.set(t.id, idx));
+        }
+
+        // 4. Posicionar con espaciado generoso según altura real de cada tabla
+        const posMap = new Map<string, { x: number; y: number }>();
+        const COL_GAP = 380;
+        const ROW_GAP = 64;
+
+        for (const lvl of sortedLevels) {
+          const group = layers.get(lvl)!;
+          let curY = 80;
+          const x = 80 + lvl * COL_GAP;
+          for (const t of group) {
+            posMap.set(t.id, { x, y: curY });
+            const h = t.collapsed ? 44 : 44 + Math.max(1, t.columns.length) * 27;
+            curY += h + ROW_GAP;
+          }
+        }
+
+        return {
+          ...s,
+          tables: s.tables.map((t) => ({
+            ...t,
+            ...(posMap.get(t.id) || {}),
+          })),
+          relationships: s.relationships.map((r) => ({
+            ...r,
+            startAnchor: undefined,
+            endAnchor: undefined,
+            controlOffset: undefined,
+          })),
+        };
+      }),
+
+    addTable: (x, y) => {
+      const id = `tbl_${uid()}`;
+      const count = get().schema.tables.length + 1;
+      const color = TABLE_COLORS[(count - 1) % TABLE_COLORS.length];
+      const dialect = get().schema.dialect;
+      const newTable: Table = {
+        id,
+        name: `table_${count}`,
+        x: x ?? 120 + ((count - 1) % 3) * 310,
+        y: y ?? 100 + Math.floor((count - 1) / 3) * 240,
+        color,
+        visible: true,
+        columns: [
+          {
+            id: `col_${uid()}`,
+            name: 'id',
+            type: dialect === 'mysql' ? 'INT' : 'INTEGER',
+            nullable: false,
+            primary: true,
+            unique: true,
+            autoIncrement: true,
+          },
+        ],
+      };
+      commit((s) => ({ ...s, tables: [...s.tables, newTable] }));
+      set({ selectedTableId: id, sidebarTab: 'tables' });
+      return id;
+    },
+
+    updateTable: (id, patch, recordHistory = true) =>
+      commit(
+        (s) => ({
+          ...s,
+          tables: s.tables.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+        }),
+        recordHistory
+      ),
+
+    deleteTable: (id) =>
+      commit((s) => ({
+        ...s,
+        tables: s.tables.filter((t) => t.id !== id),
+        relationships: s.relationships.filter(
+          (r) => r.primaryTableId !== id && r.foreignTableId !== id
+        ),
+      })),
+
+    moveTable: (id, x, y) => {
+      const snap = get().snapToGrid;
+      const nx = snap ? Math.round(x / 16) * 16 : x;
+      const ny = snap ? Math.round(y / 16) * 16 : y;
+      commit(
+        (s) => ({
+          ...s,
+          tables: s.tables.map((t) => (t.id === id ? { ...t, x: nx, y: ny } : t)),
+        }),
+        false
+      );
+    },
+
+    addColumn: (tableId) =>
+      commit((s) => ({
+        ...s,
+        tables: s.tables.map((t) => {
+          if (t.id !== tableId) return t;
+          const nextIdx = t.columns.length + 1;
+          return {
+            ...t,
+            columns: [
+              ...t.columns,
+              {
+                id: `col_${uid()}`,
+                name: `column_${nextIdx}`,
+                type: s.dialect === 'sqlite' ? 'TEXT' : 'VARCHAR',
+                size: s.dialect === 'sqlite' ? undefined : '255',
+                nullable: true,
+                primary: false,
+                unique: false,
+                autoIncrement: false,
+              },
+            ],
+          };
+        }),
+      })),
+
+    updateColumn: (tableId, colId, patch) =>
+      commit((s) => ({
+        ...s,
+        tables: s.tables.map((t) => {
+          if (t.id !== tableId) return t;
+          return {
+            ...t,
+            columns: t.columns.map((c) => (c.id === colId ? { ...c, ...patch } : c)),
+          };
+        }),
+      })),
+
+    deleteColumn: (tableId, colId) =>
+      commit((s) => ({
+        ...s,
+        tables: s.tables.map((t) =>
+          t.id === tableId
+            ? { ...t, columns: t.columns.filter((c) => c.id !== colId) }
+            : t
+        ),
+        relationships: s.relationships.filter(
+          (r) => r.primaryColumnId !== colId && r.foreignColumnId !== colId
+        ),
+      })),
+
+    addRelationship: (
+      primaryTableId,
+      primaryColumnId,
+      foreignTableId,
+      foreignColumnId,
+      options
+    ) => {
+      const state = get().schema;
+      const pTable = state.tables.find((t) => t.id === primaryTableId);
+      const fTable = state.tables.find((t) => t.id === foreignTableId);
+      if (!pTable || !fTable) return;
+
+      const pCol = pTable.columns.find((c) => c.id === primaryColumnId);
+      if (!pCol) return;
+
+      let resolvedForeignColId = foreignColumnId;
+      let resolvedForeignColName =
+        fTable.columns.find((c) => c.id === foreignColumnId)?.name || 'fk_col';
+      let newColToAdd: Column | null = null;
+
+      if (options?.newForeignColName) {
+        const colId = `col_${uid()}`;
+        resolvedForeignColId = colId;
+        resolvedForeignColName = options.newForeignColName;
+        newColToAdd = {
+          id: colId,
+          name: options.newForeignColName,
+          type:
+            pCol.type === 'SERIAL'
+              ? 'INTEGER'
+              : pCol.type === 'BIGSERIAL'
+                ? 'BIGINT'
+                : pCol.type === 'SMALLSERIAL'
+                  ? 'SMALLINT'
+                  : pCol.type,
+          size: pCol.size,
+          nullable: false,
+          primary: false,
+          unique: false,
+          autoIncrement: false,
+        };
+      }
+
+      if (primaryTableId === foreignTableId && primaryColumnId === resolvedForeignColId) return;
+
+      const exists = state.relationships.some(
+        (r) =>
+          (r.primaryColumnId === primaryColumnId && r.foreignColumnId === resolvedForeignColId) ||
+          (r.primaryColumnId === resolvedForeignColId && r.foreignColumnId === primaryColumnId)
+      );
+      if (exists) return;
+
+      const rel: Relationship = {
+        id: `rel_${uid()}`,
+        name: `fk_${fTable.name}_${resolvedForeignColName}_${pTable.name}`,
+        primaryTableId,
+        primaryColumnId,
+        foreignTableId,
+        foreignColumnId: resolvedForeignColId,
+        cardinality: options?.cardinality ?? 'one_to_many',
+        onUpdate: options?.onUpdate ?? 'CASCADE',
+        onDelete: options?.onDelete ?? 'CASCADE',
+      };
+
+      commit((s) => ({
+        ...s,
+        tables: newColToAdd
+          ? s.tables.map((t) =>
+              t.id === foreignTableId
+                ? { ...t, columns: [...t.columns, newColToAdd] }
+                : t
+            )
+          : s.tables,
+        relationships: [...s.relationships, rel],
+      }));
+    },
+
+    createManyToManyRelationship: (tableAId, colAId, tableBId, colBId, options) => {
+      const state = get().schema;
+      const tableA = state.tables.find((t) => t.id === tableAId);
+      const tableB = state.tables.find((t) => t.id === tableBId);
+      if (!tableA || !tableB) return;
+
+      const colA = tableA.columns.find((c) => c.id === colAId);
+      const colB = tableB.columns.find((c) => c.id === colBId);
+      if (!colA || !colB) return;
+
+      const normalizeType = (t: string) =>
+        t === 'SERIAL'
+          ? 'INTEGER'
+          : t === 'BIGSERIAL'
+            ? 'BIGINT'
+            : t === 'SMALLSERIAL'
+              ? 'SMALLINT'
+              : t;
+
+      const junctionId = `tbl_${uid()}`;
+      const junctionName = `${tableA.name}${tableB.name}`;
+      const fkColAId = `col_${uid()}`;
+      const fkColBId = `col_${uid()}`;
+      const fkColAName = `${tableA.name}_id`;
+      const fkColBName = `${tableB.name}_id`;
+
+      const junctionTable: Table = {
+        id: junctionId,
+        name: junctionName,
+        x: Math.round((tableA.x + tableB.x) / 2),
+        y: Math.round((tableA.y + tableB.y) / 2),
+        color: '#8b5cf6',
+        visible: true,
+        columns: [
+          {
+            id: fkColAId,
+            name: fkColAName,
+            type: normalizeType(colA.type),
+            size: colA.size,
+            nullable: false,
+            primary: true,
+            unique: false,
+            autoIncrement: false,
+          },
+          {
+            id: fkColBId,
+            name: fkColBName,
+            type: normalizeType(colB.type),
+            size: colB.size,
+            nullable: false,
+            primary: true,
+            unique: false,
+            autoIncrement: false,
+          },
+        ],
+      };
+
+      const onUpdate = options?.onUpdate ?? 'CASCADE';
+      const onDelete = options?.onDelete ?? 'CASCADE';
+
+      const relA: Relationship = {
+        id: `rel_${uid()}`,
+        name: `fk_${junctionName}_${fkColAName}_${tableA.name}`,
+        primaryTableId: tableA.id,
+        primaryColumnId: colA.id,
+        foreignTableId: junctionId,
+        foreignColumnId: fkColAId,
+        cardinality: 'one_to_many',
+        onUpdate,
+        onDelete,
+      };
+
+      const relB: Relationship = {
+        id: `rel_${uid()}`,
+        name: `fk_${junctionName}_${fkColBName}_${tableB.name}`,
+        primaryTableId: tableB.id,
+        primaryColumnId: colB.id,
+        foreignTableId: junctionId,
+        foreignColumnId: fkColBId,
+        cardinality: 'one_to_many',
+        onUpdate,
+        onDelete,
+      };
+
+      commit((s) => ({
+        ...s,
+        tables: [...s.tables, junctionTable],
+        relationships: [...s.relationships, relA, relB],
+      }));
+      set({ selectedTableId: junctionId });
+    },
+
+    convertRelationshipToManyToMany: (relId, colAId, colBId, options) => {
+      const state = get().schema;
+      const rel = state.relationships.find((r) => r.id === relId);
+      if (!rel) return;
+
+      const tableA = state.tables.find((t) => t.id === rel.primaryTableId);
+      const tableB = state.tables.find((t) => t.id === rel.foreignTableId);
+      if (!tableA || !tableB) return;
+
+      const resolvedColAId =
+        colAId || tableA.columns.find((c) => c.primary)?.id || rel.primaryColumnId;
+      const resolvedColBId =
+        colBId || tableB.columns.find((c) => c.primary)?.id || rel.foreignColumnId;
+
+      const colA = tableA.columns.find((c) => c.id === resolvedColAId);
+      const colB = tableB.columns.find((c) => c.id === resolvedColBId);
+      if (!colA || !colB) return;
+
+      const normalizeType = (t: string) =>
+        t === 'SERIAL'
+          ? 'INTEGER'
+          : t === 'BIGSERIAL'
+            ? 'BIGINT'
+            : t === 'SMALLSERIAL'
+              ? 'SMALLINT'
+              : t;
+
+      const junctionId = `tbl_${uid()}`;
+      const junctionName = `${tableA.name}${tableB.name}`;
+      const fkColAId = `col_${uid()}`;
+      const fkColBId = `col_${uid()}`;
+      const fkColAName = `${tableA.name}_id`;
+      const fkColBName = `${tableB.name}_id`;
+
+      const junctionTable: Table = {
+        id: junctionId,
+        name: junctionName,
+        x: Math.round((tableA.x + tableB.x) / 2),
+        y: Math.round((tableA.y + tableB.y) / 2),
+        color: '#8b5cf6',
+        visible: true,
+        columns: [
+          {
+            id: fkColAId,
+            name: fkColAName,
+            type: normalizeType(colA.type),
+            size: colA.size,
+            nullable: false,
+            primary: true,
+            unique: false,
+            autoIncrement: false,
+          },
+          {
+            id: fkColBId,
+            name: fkColBName,
+            type: normalizeType(colB.type),
+            size: colB.size,
+            nullable: false,
+            primary: true,
+            unique: false,
+            autoIncrement: false,
+          },
+        ],
+      };
+
+      const onUpdate = options?.onUpdate ?? rel.onUpdate;
+      const onDelete = options?.onDelete ?? rel.onDelete;
+
+      const relA: Relationship = {
+        id: `rel_${uid()}`,
+        name: `fk_${junctionName}_${fkColAName}_${tableA.name}`,
+        primaryTableId: tableA.id,
+        primaryColumnId: colA.id,
+        foreignTableId: junctionId,
+        foreignColumnId: fkColAId,
+        cardinality: 'one_to_many',
+        onUpdate,
+        onDelete,
+      };
+
+      const relB: Relationship = {
+        id: `rel_${uid()}`,
+        name: `fk_${junctionName}_${fkColBName}_${tableB.name}`,
+        primaryTableId: tableB.id,
+        primaryColumnId: colB.id,
+        foreignTableId: junctionId,
+        foreignColumnId: fkColBId,
+        cardinality: 'one_to_many',
+        onUpdate,
+        onDelete,
+      };
+
+      commit((s) => ({
+        ...s,
+        tables: [...s.tables, junctionTable],
+        relationships: [
+          ...s.relationships.filter((r) => r.id !== relId),
+          relA,
+          relB,
+        ],
+      }));
+      set({ selectedTableId: junctionId, selectedRelId: null });
+    },
+
+    updateRelationship: (id, patch, recordHistory = true) =>
+      commit(
+        (s) => ({
+          ...s,
+          relationships: s.relationships.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+        }),
+        recordHistory
+      ),
+
+    deleteRelationship: (id) =>
+      commit((s) => ({
+        ...s,
+        relationships: s.relationships.filter((r) => r.id !== id),
+      })),
+
+    swapRelationship: (id) =>
+      commit((s) => ({
+        ...s,
+        relationships: s.relationships.map((r) =>
+          r.id === id
+            ? {
+                ...r,
+                primaryTableId: r.foreignTableId,
+                primaryColumnId: r.foreignColumnId,
+                foreignTableId: r.primaryTableId,
+                foreignColumnId: r.primaryColumnId,
+              }
+            : r
+        ),
+      })),
+
+    autoConnectForeignKeys: () => {
+      const s = get().schema;
+      let added = 0;
+      const newRels: Relationship[] = [];
+
+      for (const fTable of s.tables) {
+        for (const fCol of fTable.columns) {
+          if (!fCol.name.endsWith('_id')) continue;
+          const prefix = fCol.name.slice(0, -3).toLowerCase();
+          const pTable = s.tables.find(
+            (t) =>
+              t.id !== fTable.id &&
+              (t.name.toLowerCase() === prefix || t.name.toLowerCase() === `${prefix}s`)
+          );
+          if (!pTable) continue;
+          const pCol = pTable.columns.find((c) => c.primary) || pTable.columns[0];
+          if (!pCol) continue;
+
+          const exists = [...s.relationships, ...newRels].some(
+            (r) => r.primaryColumnId === pCol.id && r.foreignColumnId === fCol.id
+          );
+          if (!exists) {
+            newRels.push({
+              id: `rel_${uid()}`,
+              name: `fk_${fTable.name}_${fCol.name}_${pTable.name}`,
+              primaryTableId: pTable.id,
+              primaryColumnId: pCol.id,
+              foreignTableId: fTable.id,
+              foreignColumnId: fCol.id,
+              cardinality: 'one_to_many',
+              onUpdate: 'CASCADE',
+              onDelete: 'CASCADE',
+            });
+            added++;
+          }
+        }
+      }
+
+      if (added > 0) {
+        commit((prev) => ({
+          ...prev,
+          relationships: [...prev.relationships, ...newRels],
+        }));
+      }
+      return added;
+    },
+
+    addNote: (x, y) =>
+      commit((s) => ({
+        ...s,
+        notes: [
+          ...s.notes,
+          {
+            id: `note_${uid()}`,
+            title: `Nota ${s.notes.length + 1}`,
+            content: 'Escribe aquí una aclaración o regla de negocio...',
+            x: x ?? 200,
+            y: y ?? 200,
+            color: '#fef08a',
+          },
+        ],
+      })),
+
+    updateNote: (id, patch, recordHistory = true) =>
+      commit(
+        (s) => ({
+          ...s,
+          notes: s.notes.map((n) => (n.id === id ? { ...n, ...patch } : n)),
+        }),
+        recordHistory
+      ),
+
+    deleteNote: (id) =>
+      commit((s) => ({
+        ...s,
+        notes: s.notes.filter((n) => n.id !== id),
+      })),
+
+    addArea: () =>
+      commit((s) => ({
+        ...s,
+        areas: [
+          ...s.areas,
+          {
+            id: `area_${uid()}`,
+            name: `Dominio ${s.areas.length + 1}`,
+            x: 80,
+            y: 80,
+            width: 360,
+            height: 260,
+            color: '#6366f1',
+            visible: true,
+          },
+        ],
+      })),
+
+    updateArea: (id, patch, recordHistory = true) =>
+      commit(
+        (s) => ({
+          ...s,
+          areas: s.areas.map((a) => (a.id === id ? { ...a, ...patch } : a)),
+        }),
+        recordHistory
+      ),
+
+    deleteArea: (id) =>
+      commit((s) => ({
+        ...s,
+        areas: s.areas.filter((a) => a.id !== id),
+      })),
+
+    addEnum: () =>
+      commit((s) => ({
+        ...s,
+        enums: [
+          ...s.enums,
+          {
+            id: `enum_${uid()}`,
+            name: `enum_${s.enums.length + 1}`,
+            values: ['valor_1', 'valor_2'],
+          },
+        ],
+      })),
+
+    updateEnum: (id, patch) =>
+      commit((s) => ({
+        ...s,
+        enums: s.enums.map((e) => (e.id === id ? { ...e, ...patch } : e)),
+      })),
+
+    deleteEnum: (id) =>
+      commit((s) => ({
+        ...s,
+        enums: s.enums.filter((e) => e.id !== id),
+      })),
+  };
+});
