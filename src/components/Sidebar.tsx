@@ -46,6 +46,8 @@ export const Sidebar: React.FC = () => {
     setProblemsOpen,
     selectedTableId,
     setSelectedTableId,
+    selectedRelId,
+    setSelectedRelId,
     addTable,
     updateTable,
     deleteTable,
@@ -482,7 +484,7 @@ export const Sidebar: React.FC = () => {
                 disabled={schema.tables.length < 1}
                 className="w-full py-1.5 text-xs font-semibold rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-45 text-white flex items-center justify-center gap-1 cursor-pointer"
               >
-                <Plus className="w-3.5 h-3.5" /> Agregar
+                <Plus className="w-3.5 h-3.5" /> Gestionar / Agregar relaciones
               </button>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 También puedes arrastrar el botón <strong>+</strong> de una tabla hacia otra en
@@ -501,7 +503,12 @@ export const Sidebar: React.FC = () => {
                 return (
                   <div
                     key={rel.id}
-                    className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 space-y-2 text-xs"
+                    onClick={() => setSelectedRelId(rel.id)}
+                    className={`p-2.5 rounded-lg border space-y-2 text-xs cursor-pointer transition-colors ${
+                      selectedRelId === rel.id
+                        ? 'border-blue-500 bg-blue-50/40 dark:bg-blue-950/30'
+                        : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <input
