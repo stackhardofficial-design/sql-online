@@ -10,6 +10,7 @@ import {
 import { useDiagramStore } from '../store/useDiagramStore';
 import { DIALECT_TYPES, findForeignKeyInfo } from '../utils/sqlGenerator';
 import { TypeCombobox } from './TypeCombobox';
+import { ColumnNameInput } from './ColumnNameInput';
 import type { Cardinality, DatabaseDialect, ReferentialAction } from '../types/schema';
 
 const ACTIONS: ReferentialAction[] = [
@@ -278,12 +279,14 @@ export const PropertiesPanel: React.FC = () => {
                       <Key className="w-2.5 h-2.5" />
                       {isFkPk ? 'FKPK' : col.primary ? 'PK' : isFk ? 'FK' : ''}
                     </button>
-                    <input
+                    <ColumnNameInput
+                      tableId={selectedTable.id}
+                      colId={col.id}
                       value={col.name}
-                      onChange={(e) =>
-                        updateColumn(selectedTable.id, col.id, { name: e.target.value })
+                      onCommit={(nextName) =>
+                        updateColumn(selectedTable.id, col.id, { name: nextName })
                       }
-                      className="w-20 px-1 py-0.5 bg-transparent border-b border-transparent focus:border-blue-500 outline-none truncate"
+                      className="w-20 px-1 py-0.5 bg-transparent border border-transparent border-b-transparent focus:border-blue-500 rounded outline-none truncate"
                     />
                     <TypeCombobox
                       value={col.type}

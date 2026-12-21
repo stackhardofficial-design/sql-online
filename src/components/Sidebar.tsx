@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { type SidebarTab, useDiagramStore } from '../store/useDiagramStore';
 import { TypeCombobox } from './TypeCombobox';
+import { ColumnNameInput } from './ColumnNameInput';
 import { BatchRelationshipModal } from './BatchRelationshipModal';
 import {
   DIALECT_TYPES,
@@ -278,10 +279,12 @@ export const Sidebar: React.FC = () => {
                             return (
                               <div key={col.id} className="space-y-1">
                                 <div className="flex items-center gap-1">
-                                  <input
+                                  <ColumnNameInput
+                                    tableId={table.id}
+                                    colId={col.id}
                                     value={col.name}
-                                    onChange={(e) =>
-                                      updateColumn(table.id, col.id, { name: e.target.value })
+                                    onCommit={(nextName) =>
+                                      updateColumn(table.id, col.id, { name: nextName })
                                     }
                                     className="w-28 text-xs px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500"
                                     placeholder="columna"

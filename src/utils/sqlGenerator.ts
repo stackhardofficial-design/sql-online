@@ -58,6 +58,57 @@ export function findForeignKeyInfo(
   return null;
 }
 
+/**
+ * Comprueba si `candidateName` ya existe como atributo en cualquier tabla del diagrama,
+ * permitiendo compartir el nombre únicamente entre columnas enlazadas por la misma cadena FK/FKPK.
+ */
+export function findDuplicateColumnName(
+  schema: DiagramSchema,
+  tableId: string,
+  colId: string,
+  candidateName: string
+): { tableName: string; isSameTable: boolean } | null {
+  const clean = candidateName.trim().toLowerCase();
+  if (!clean) return null;
+
+  // Recolectar todas las columnas conectadas por cadena FK/FKPK a (tableId, colId)
+  const connected = new Set<string>([`${tableId}:${colId}`]);
+  const queue: Array<{ tId: string; cId: string }> = [{ tId: tableId, cId: colId }];
+
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    for (const rel of schema.relationships) {
+      const fk = getRelationshipFkInfo(rel);
+      if (!fk) continue;
+      if (fk.refTableId === curr.tId && fk.refColumnId === curr.cId) {
+        const key = `${fk.fkTableId}:${fk.fkColumnId}`;
+        if (!connected.has(key)) {
+          connected.add(key);
+          queue.push({ tId: fk.fkTableId, cId: fk.fkColumnId });
+        }
+      } else if (fk.fkTableId === curr.tId && fk.fkColumnId === curr.cId) {
+        const key = `${fk.refTableId}:${fk.refColumnId}`;
+        if (!connected.has(key)) {
+          connected.add(key);
+          queue.push({ tId: fk.refTableId, cId: fk.refColumnId });
+        }
+      }
+    }
+  }
+
+  for (const t of schema.tables) {
+    for (const c of t.columns) {
+      if (t.id === tableId && c.id === colId) continue;
+      if (connected.has(`${t.id}:${c.id}`)) continue;
+      if (c.name.trim().toLowerCase() === clean) {
+        return { tableName: t.name || 'sin_nombre', isSameTable: t.id === tableId };
+      }
+    }
+  }
+
+  return null;
+}
+
 const PG_TYPES = [
   'BIGINT',
   'BIGSERIAL',

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { getRelationshipFkInfo } from '../utils/sqlGenerator';
+import { findDuplicateColumnName, getRelationshipFkInfo } from '../utils/sqlGenerator';
 import type {
   Cardinality,
   Column,
@@ -770,29 +770,39 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
     },
 
     addColumn: (tableId) =>
-      commit((s) => ({
-        ...s,
-        tables: s.tables.map((t) => {
-          if (t.id !== tableId) return t;
-          const nextIdx = t.columns.length + 1;
-          return {
-            ...t,
-            columns: [
-              ...t.columns,
-              {
-                id: `col_${uid()}`,
-                name: `column_${nextIdx}`,
-                type: s.dialect === 'sqlite' ? 'TEXT' : 'VARCHAR',
-                size: s.dialect === 'sqlite' ? undefined : '255',
-                nullable: true,
-                primary: false,
-                unique: false,
-                autoIncrement: false,
-              },
-            ],
-          };
-        }),
-      })),
+      commit((s) => {
+        const allNames = new Set(
+          s.tables.flatMap((tb) => tb.columns.map((c) => c.name.trim().toLowerCase()))
+        );
+        return {
+          ...s,
+          tables: s.tables.map((t) => {
+            if (t.id !== tableId) return t;
+            let idx = t.columns.length + 1;
+            let candidate = `column_${idx}`;
+            while (allNames.has(candidate.toLowerCase())) {
+              idx += 1;
+              candidate = `column_${idx}`;
+            }
+            return {
+              ...t,
+              columns: [
+                ...t.columns,
+                {
+                  id: `col_${uid()}`,
+                  name: candidate,
+                  type: s.dialect === 'sqlite' ? 'TEXT' : 'VARCHAR',
+                  size: s.dialect === 'sqlite' ? undefined : '255',
+                  nullable: true,
+                  primary: false,
+                  unique: false,
+                  autoIncrement: false,
+                },
+              ],
+            };
+          }),
+        };
+      }),
 
     updateColumn: (tableId, colId, patch) =>
       commit((s) => {
@@ -809,6 +819,15 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
         const origCol = origTable?.columns.find((c) => c.id === colId);
         if (!origTable || !origCol) return s;
 
+        // Bloquear nombres duplicados con cualquier otra tabla (excepto cadena FK/FKPK enlazada)
+        if (
+          patch.name !== undefined &&
+          patch.name.trim().toLowerCase() !== origCol.name.trim().toLowerCase()
+        ) {
+          const dup = findDuplicateColumnName(s, tableId, colId, patch.name);
+          if (dup) return s;
+        }
+
         let nextTables = s.tables.map((t) =>
           t.id === tableId
             ? {
@@ -819,7 +838,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
         );
         let nextRels = s.relationships;
 
-        // Propagar cambios de PK (nombre, tipo, tamaño) a tablas intermedias y columnas FK dependientes
+        // Propagar cambios (nombre, tipo, tamaño) a TODAS las columnas FK y FKPK dependientes en tiempo real
         const typeChanged = patch.type !== undefined && patch.type !== origCol.type;
         const sizeChanged = patch.size !== undefined && patch.size !== origCol.size;
         const nameChanged = patch.name !== undefined && patch.name !== origCol.name;
@@ -849,38 +868,31 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
             const parentTable = nextTables.find((t) => t.id === current.parentTableId);
             if (!parentTable) continue;
 
-            const dependentRels = nextRels.filter(
-              (r) =>
-                r.primaryTableId === current.parentTableId &&
-                r.primaryColumnId === current.parentColId
-            );
+            for (const rel of nextRels) {
+              const fkInfo = getRelationshipFkInfo(rel);
+              if (
+                !fkInfo ||
+                fkInfo.refTableId !== current.parentTableId ||
+                fkInfo.refColumnId !== current.parentColId
+              ) {
+                continue;
+              }
 
-            for (const rel of dependentRels) {
-              const fkKey = `${rel.foreignTableId}:${rel.foreignColumnId}`;
+              const fkKey = `${fkInfo.fkTableId}:${fkInfo.fkColumnId}`;
               if (visited.has(fkKey)) continue;
               visited.add(fkKey);
 
-              const childTable = nextTables.find((t) => t.id === rel.foreignTableId);
-              const childCol = childTable?.columns.find((c) => c.id === rel.foreignColumnId);
+              const childTable = nextTables.find((t) => t.id === fkInfo.fkTableId);
+              const childCol = childTable?.columns.find((c) => c.id === fkInfo.fkColumnId);
               if (!childTable || !childCol) continue;
-
-              // Determinar si la tabla hija es intermedia (o columna FKPK)
-              const childFkColIds = new Set(
-                nextRels
-                  .filter((r) => r.foreignTableId === childTable.id)
-                  .map((r) => r.foreignColumnId)
-              );
-              const fkPkCount = childTable.columns.filter(
-                (c) => c.primary && childFkColIds.has(c.id)
-              ).length;
-              const isIntermediateOrFkPk = fkPkCount >= 2 || childCol.primary;
 
               const fkPatch: Partial<Column> = {};
               if (typeChanged) fkPatch.type = normalizeFkType(current.newType);
               if (sizeChanged) fkPatch.size = current.newSize;
 
               let nextChildColName = childCol.name;
-              if (nameChanged && isIntermediateOrFkPk && rel.primaryTableId !== rel.foreignTableId) {
+              // Sincronizar nombre tanto para FK comunes como para FKPK (excepto recursivas en la misma tabla)
+              if (nameChanged && fkInfo.refTableId !== fkInfo.fkTableId) {
                 const candidateDirect = current.newName;
                 const candidatePrefixed = `${parentTable.name}_${current.newName}`;
                 const otherNames = new Set(
@@ -889,8 +901,6 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
                     .map((c) => c.name.toLowerCase())
                 );
 
-                // En tablas intermedias / FKPK, el atributo es el mismo que la PK del padre:
-                // usar el mismo nombre directo salvo que colisione con otra columna (ej. dos PK llamadas "id").
                 if (candidateDirect.trim()) {
                   nextChildColName = otherNames.has(candidateDirect.toLowerCase())
                     ? candidatePrefixed

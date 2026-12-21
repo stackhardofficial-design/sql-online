@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
 import { X, Key, Trash2 } from 'lucide-react';
 import { useDiagramStore } from '../store/useDiagramStore';
-import { DIALECT_TYPES, SIZED_TYPES, findForeignKeyInfo } from '../utils/sqlGenerator';
+import {
+  DIALECT_TYPES,
+  SIZED_TYPES,
+  findDuplicateColumnName,
+  findForeignKeyInfo,
+} from '../utils/sqlGenerator';
 import { TypeCombobox } from './TypeCombobox';
 
 interface ColumnEditModalProps {
@@ -41,9 +46,11 @@ export const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
 
   const availableTypes = DIALECT_TYPES[schema.dialect];
   const showSize = SIZED_TYPES.has(type.toUpperCase());
+  const duplicate = findDuplicateColumnName(schema, table.id, col.id, name);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (duplicate) return;
     updateColumn(table.id, col.id, {
       name: name.trim() || col.name,
       type,
@@ -103,8 +110,18 @@ export const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
                 autoFocus
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 outline-none focus:border-blue-500 font-semibold"
+                className={`w-full px-2.5 py-1.5 rounded-md border outline-none font-semibold ${
+                  duplicate
+                    ? 'border-red-500 bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300 ring-1 ring-red-500/60'
+                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 focus:border-blue-500'
+                }`}
               />
+              {duplicate && (
+                <p className="mt-1 text-[10px] font-semibold text-red-600 dark:text-red-400">
+                  No permitido: el atributo "{name.trim()}" ya existe en{' '}
+                  {duplicate.isSameTable ? 'esta misma tabla' : `la tabla "${duplicate.tableName}"`}.
+                </p>
+              )}
             </div>
             <div>
               <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
@@ -234,7 +251,8 @@ export const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
             </button>
             <button
               type="submit"
-              className="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+              disabled={Boolean(duplicate) || !name.trim()}
+              className="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed text-white cursor-pointer"
             >
               Guardar
             </button>
