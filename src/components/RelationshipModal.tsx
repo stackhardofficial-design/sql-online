@@ -29,6 +29,7 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
     addRelationship,
     updateRelationship,
     deleteRelationship,
+    updateColumn,
     createManyToManyRelationship,
     convertRelationshipToManyToMany,
   } = useDiagramStore();
@@ -52,10 +53,17 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
   const defaultTargetPkCol =
     toTable?.columns.find((c) => c.primary)?.id || toTable?.columns[0]?.id || '';
 
-  const suggestedFkName = `${(fromTable?.name || 'ref').replace(/s$/i, '')}_id`;
+  const isRecursive = Boolean(fromTable && toTable && fromTable.id === toTable.id);
+  const suggestedFkName = isRecursive
+    ? `parent_${(fromTable?.name || 'ref').replace(/s$/i, '')}_id`
+    : `${(fromTable?.name || 'ref').replace(/s$/i, '')}_id`;
   const existingFkCol = toTable?.columns.find(
-    (c) => c.name.toLowerCase() === suggestedFkName.toLowerCase()
+    (c) => c.name.toLowerCase() === suggestedFkName.toLowerCase() && c.id !== defaultPrimaryCol
   );
+
+  const initialFkColObj = existingRel
+    ? toTable?.columns.find((c) => c.id === existingRel.foreignColumnId)
+    : existingFkCol;
 
   const [relName, setRelName] = useState(existingRel?.name || '');
   const [primaryColId, setPrimaryColId] = useState(defaultPrimaryCol);
@@ -68,6 +76,9 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
         : 'new'
   );
   const [newColName, setNewColName] = useState(suggestedFkName);
+  const [makePrimary, setMakePrimary] = useState<boolean>(
+    Boolean(initialFkColObj?.primary)
+  );
   const [cardinality, setCardinality] = useState<Cardinality>(
     existingRel?.cardinality || 'one_to_many'
   );
@@ -79,6 +90,15 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
   );
 
   if (!fromTable || !toTable) return null;
+
+  const isColFk = (tableId: string, colId: string) =>
+    schema.relationships.some((r) => r.foreignTableId === tableId && r.foreignColumnId === colId);
+
+  const formatColLabel = (tableId: string, col: (typeof fromTable.columns)[number]) => {
+    const fk = isColFk(tableId, col.id);
+    const tag = col.primary && fk ? ' — FKPK' : col.primary ? ' — PK' : fk ? ' — FK' : '';
+    return `${col.name} (${col.type})${tag}`;
+  };
 
   const isManyToMany = cardinality === 'many_to_many';
 
@@ -95,14 +115,19 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
           { onDelete, onUpdate }
         );
       } else {
+        const resolvedForeignColId =
+          foreignMode === 'new' ? existingRel.foreignColumnId : foreignMode;
         updateRelationship(existingRel.id, {
           name: relName.trim() || existingRel.name,
           primaryColumnId: primaryColId,
-          foreignColumnId:
-            foreignMode === 'new' ? existingRel.foreignColumnId : foreignMode,
+          foreignColumnId: resolvedForeignColId,
           cardinality,
           onDelete,
           onUpdate,
+        });
+        updateColumn(toTable.id, resolvedForeignColId, {
+          primary: makePrimary,
+          ...(makePrimary ? { nullable: false } : {}),
         });
       }
       onClose();
@@ -126,12 +151,14 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
         onDelete,
         onUpdate,
         newForeignColName: cleanName,
+        makePrimary,
       });
     } else {
       addRelationship(fromTable.id, primaryColId, toTable.id, foreignMode, {
         cardinality,
         onDelete,
         onUpdate,
+        makePrimary,
       });
     }
     onClose();
@@ -151,7 +178,13 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm font-bold text-slate-800 dark:text-slate-100">
             <Link2 className="w-4 h-4 text-blue-600" />
-            {existingRel ? 'Editar Relación' : 'Nueva Relación'}
+            {existingRel
+              ? isRecursive
+                ? 'Editar Relación Recursiva'
+                : 'Editar Relación'
+              : isRecursive
+                ? 'Nueva Relación Recursiva'
+                : 'Nueva Relación'}
           </div>
           <button
             type="button"
@@ -207,7 +240,7 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
             >
               {fromTable.columns.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name} ({c.type}) {c.primary ? '— PK' : ''}
+                  {formatColLabel(fromTable.id, c)}
                 </option>
               ))}
             </select>
@@ -227,7 +260,7 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
                 >
                   {toTable.columns.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.name} ({c.type}) {c.primary ? '— PK' : ''}
+                      {formatColLabel(toTable.id, c)}
                     </option>
                   ))}
                 </select>
@@ -252,17 +285,28 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
               </label>
               <select
                 value={foreignMode}
-                onChange={(e) => setForeignMode(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setForeignMode(val);
+                  if (val !== 'new') {
+                    const picked = toTable.columns.find((c) => c.id === val);
+                    if (picked) setMakePrimary(Boolean(picked.primary));
+                  }
+                }}
                 className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500"
               >
                 {!existingRel && (
                   <option value="new">+ Crear nueva columna FK automáticamente</option>
                 )}
-                {toTable.columns.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {existingRel ? `${c.name} (${c.type})` : `Usar existente: ${c.name} (${c.type})`}
-                  </option>
-                ))}
+                {toTable.columns
+                  .filter((c) => !(isRecursive && c.id === primaryColId))
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {existingRel
+                        ? formatColLabel(toTable.id, c)
+                        : `Usar existente: ${formatColLabel(toTable.id, c)}`}
+                    </option>
+                  ))}
               </select>
 
               {!existingRel && foreignMode === 'new' && (
@@ -273,6 +317,17 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
                   className="mt-1.5 w-full px-2.5 py-1.5 rounded-md border border-blue-400 dark:border-blue-600 bg-blue-50/40 dark:bg-slate-800 text-slate-800 dark:text-slate-100 outline-none"
                 />
               )}
+
+              <label className="mt-2 flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-violet-50/70 dark:bg-violet-950/40 border border-violet-200 dark:border-violet-800/80 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={makePrimary}
+                  onChange={(e) => setMakePrimary(e.target.checked)}
+                />
+                <span className="text-[11px] font-semibold text-violet-800 dark:text-violet-200">
+                  Marcar esta clave foránea también como Primary Key (FKPK)
+                </span>
+              </label>
             </div>
           )}
 

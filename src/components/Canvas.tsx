@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Key,
   Lock,
@@ -19,6 +19,7 @@ import {
   PanelLeft,
   Maximize2,
   Link2,
+  Scan,
 } from 'lucide-react';
 import { useDiagramStore } from '../store/useDiagramStore';
 import { SIZED_TYPES } from '../utils/sqlGenerator';
@@ -275,6 +276,30 @@ function buildOrthogonalPath(
   return { d, midX: turnX, midY: (turnY + end.y) / 2 };
 }
 
+function buildSelfLoopPath(
+  table: Table,
+  start: { x: number; y: number; side: AnchorSide },
+  end: { x: number; y: number; side: AnchorSide },
+  offset?: { x: number; y: number },
+  laneShift = 0
+): { d: string; midX: number; midY: number } {
+  const ox = offset?.x ?? 0;
+  const oy = offset?.y ?? 0;
+  const loopOut = 48 + Math.abs(laneShift);
+  const outX = table.x + TABLE_WIDTH + loopOut + ox;
+  const topY = table.y - 36 - Math.abs(laneShift) * 0.6 + oy;
+
+  if (start.side === 'right' && end.side === 'top') {
+    const d = `M ${start.x} ${start.y} L ${outX} ${start.y} L ${outX} ${topY} L ${end.x} ${topY} L ${end.x} ${end.y}`;
+    return { d, midX: outX, midY: (start.y + topY) / 2 };
+  }
+  if (start.side === 'top' && end.side === 'right') {
+    const d = `M ${start.x} ${start.y} L ${start.x} ${topY} L ${outX} ${topY} L ${outX} ${end.y} L ${end.x} ${end.y}`;
+    return { d, midX: outX, midY: (topY + end.y) / 2 };
+  }
+  return buildOrthogonalPath(start, end, offset, laneShift + 24);
+}
+
 interface CanvasProps {
   onOpenExportSql: () => void;
   remoteCursors?: RemoteCursor[];
@@ -314,6 +339,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     setPropertiesOpen,
     moveTable,
     updateTable,
+    updateColumn,
     addTable,
     addArea,
     updateArea,
@@ -335,6 +361,14 @@ export const Canvas: React.FC<CanvasProps> = ({
     | { type: 'table'; id: string; startX: number; startY: number; origX: number; origY: number }
     | { type: 'note'; id: string; startX: number; startY: number; origX: number; origY: number }
     | { type: 'area'; id: string; startX: number; startY: number; origX: number; origY: number }
+    | {
+        type: 'areaResize';
+        id: string;
+        startX: number;
+        startY: number;
+        origW: number;
+        origH: number;
+      }
     | {
         type: 'connect';
         fromTableId: string;
@@ -379,6 +413,137 @@ export const Canvas: React.FC<CanvasProps> = ({
     colId: string;
   } | null>(null);
   const [hoveredTableId, setHoveredTableId] = useState<string | null>(null);
+  const [editingTableId, setEditingTableId] = useState<string | null>(null);
+  const [editingTableName, setEditingTableName] = useState('');
+  const [editingAreaId, setEditingAreaId] = useState<string | null>(null);
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [spacePressed, setSpacePressed] = useState(false);
+
+  const zoomRef = useRef(zoom);
+  const panRef = useRef({ x: panX, y: panY });
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+  useEffect(() => {
+    panRef.current = { x: panX, y: panY };
+  }, [panX, panY]);
+
+  // Tecla Espacio para pan rápido desde cualquier parte del canvas
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (
+        target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT'
+      ) {
+        return;
+      }
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setSpacePressed(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpacePressed(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, []);
+
+  // Zoom suave hacia el puntero del ratón (listener non-passive para bloquear zoom del navegador)
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const curZoom = zoomRef.current;
+      const curPan = panRef.current;
+
+      // Shift + rueda o desplazamiento horizontal: pan fluido
+      if (e.shiftKey || (Math.abs(e.deltaX) > Math.abs(e.deltaY) && !e.ctrlKey && !e.metaKey)) {
+        const dx = e.shiftKey && e.deltaX === 0 ? e.deltaY : e.deltaX;
+        const dy = e.shiftKey && e.deltaX === 0 ? 0 : e.deltaY;
+        setPan(curPan.x - dx, curPan.y - dy);
+        return;
+      }
+
+      // Zoom multiplicativo suave hacia la posición exacta del cursor
+      const rect = el.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+      const factor = Math.exp(-e.deltaY * (e.ctrlKey || e.metaKey ? 0.004 : 0.0014));
+      const nextZoom = Math.min(3, Math.max(0.15, Number((curZoom * factor).toFixed(3))));
+      if (nextZoom === curZoom) return;
+
+      const ratio = nextZoom / curZoom;
+      const nextPanX = mouseX - (mouseX - curPan.x) * ratio;
+      const nextPanY = mouseY - (mouseY - curPan.y) * ratio;
+      setZoom(nextZoom);
+      setPan(nextPanX, nextPanY);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [setZoom, setPan]);
+
+  const zoomAtCenter = useCallback(
+    (nextZoomRaw: number) => {
+      const nextZoom = Math.min(3, Math.max(0.15, Number(nextZoomRaw.toFixed(2))));
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) {
+        setZoom(nextZoom);
+        return;
+      }
+      const cx = rect.width / 2;
+      const cy = rect.height / 2;
+      const ratio = nextZoom / zoom;
+      setZoom(nextZoom);
+      setPan(cx - (cx - panX) * ratio, cy - (cy - panY) * ratio);
+    },
+    [zoom, panX, panY, setZoom, setPan]
+  );
+
+  const fitToScreen = useCallback(() => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    const visible = schema.tables.filter((t) => t.visible !== false);
+    if (!rect || visible.length === 0) {
+      resetView();
+      return;
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const t of visible) {
+      minX = Math.min(minX, t.x);
+      minY = Math.min(minY, t.y);
+      maxX = Math.max(maxX, t.x + TABLE_WIDTH);
+      maxY = Math.max(maxY, t.y + getTableHeight(t));
+    }
+    for (const a of schema.areas) {
+      if (a.visible === false) continue;
+      minX = Math.min(minX, a.x);
+      minY = Math.min(minY, a.y);
+      maxX = Math.max(maxX, a.x + a.width);
+      maxY = Math.max(maxY, a.y + a.height);
+    }
+    const pad = 72;
+    const contentW = Math.max(100, maxX - minX);
+    const contentH = Math.max(100, maxY - minY);
+    const fitZoom = Math.min(
+      1.25,
+      Math.max(0.2, Math.min((rect.width - pad * 2) / contentW, (rect.height - pad * 2) / contentH))
+    );
+    const nextZoom = Number(fitZoom.toFixed(2));
+    const nextPanX = (rect.width - contentW * nextZoom) / 2 - minX * nextZoom;
+    const nextPanY = (rect.height - contentH * nextZoom) / 2 - minY * nextZoom;
+    setZoom(nextZoom);
+    setPan(nextPanX, nextPanY);
+  }, [schema.tables, schema.areas, resetView, setZoom, setPan]);
 
   const toWorld = (clientX: number, clientY: number) => {
     const rect = containerRef.current?.getBoundingClientRect();
@@ -389,19 +554,12 @@ export const Canvas: React.FC<CanvasProps> = ({
     };
   };
 
-  const handleWheel = (e: React.WheelEvent) => {
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      const delta = e.deltaY < 0 ? 0.1 : -0.1;
-      setZoom(Number((zoom + delta).toFixed(2)));
-    } else {
-      setPan(panX - e.deltaX, panY - e.deltaY);
-    }
-  };
-
   const handleMouseDownCanvas = (e: React.MouseEvent) => {
     if (e.button !== 0 && e.button !== 1) return;
     setSelectedRelId(null);
+    setEditingTableId(null);
+    setEditingAreaId(null);
+    setEditingNoteId(null);
     setDragState({
       type: 'pan',
       startX: e.clientX,
@@ -442,6 +600,17 @@ export const Canvas: React.FC<CanvasProps> = ({
         { x: dragState.origX + dx, y: dragState.origY + dy },
         false
       );
+    } else if (dragState.type === 'areaResize') {
+      const dx = (e.clientX - dragState.startX) / zoom;
+      const dy = (e.clientY - dragState.startY) / zoom;
+      updateArea(
+        dragState.id,
+        {
+          width: Math.max(180, Math.round(dragState.origW + dx)),
+          height: Math.max(120, Math.round(dragState.origH + dy)),
+        },
+        false
+      );
     } else if (dragState.type === 'relHandle') {
       const dx = (e.clientX - dragState.startX) / zoom;
       const dy = (e.clientY - dragState.startY) / zoom;
@@ -474,7 +643,7 @@ export const Canvas: React.FC<CanvasProps> = ({
         const target = document.elementFromPoint(e.clientX, e.clientY);
         const cardEl = target?.closest('[data-table-card-id]') as HTMLElement | null;
         const targetId = cardEl?.dataset.tableCardId || null;
-        setHoveredTableId(targetId && targetId !== dragState.fromTableId ? targetId : null);
+        setHoveredTableId(targetId);
       }
     }
   };
@@ -499,7 +668,8 @@ export const Canvas: React.FC<CanvasProps> = ({
       const target = document.elementFromPoint(e.clientX, e.clientY);
       const cardEl = target?.closest('[data-table-card-id]') as HTMLElement | null;
       const toTableId = cardEl?.dataset.tableCardId;
-      if (toTableId && toTableId !== dragState.fromTableId) {
+      // Permitir también toTableId === dragState.fromTableId para relaciones recursivas
+      if (toTableId) {
         setPendingRel({ fromTableId: dragState.fromTableId, toTableId });
       }
     }
@@ -512,12 +682,15 @@ export const Canvas: React.FC<CanvasProps> = ({
   return (
     <main
       ref={containerRef}
-      onWheel={handleWheel}
       onMouseDown={handleMouseDownCanvas}
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
       className={`relative flex-1 h-full overflow-hidden select-none ${
-        dragState?.type === 'pan' ? 'cursor-grabbing' : 'cursor-default'
+        dragState?.type === 'pan'
+          ? 'cursor-grabbing'
+          : spacePressed
+            ? 'cursor-grab'
+            : 'cursor-default'
       } bg-white dark:bg-slate-950`}
       style={
         showGrid
@@ -566,6 +739,7 @@ export const Canvas: React.FC<CanvasProps> = ({
             <div
               key={area.id}
               onMouseDown={(e) => {
+                if (spacePressed || e.button === 1) return;
                 e.stopPropagation();
                 setDragState({
                   type: 'area',
@@ -584,14 +758,51 @@ export const Canvas: React.FC<CanvasProps> = ({
                 borderColor: area.color,
                 backgroundColor: `${area.color}10`,
               }}
-              className="absolute rounded border border-dashed pointer-events-auto cursor-move"
+              className="absolute rounded border border-dashed pointer-events-auto cursor-move group"
             >
               <div
                 style={{ backgroundColor: area.color }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  setEditingAreaId(area.id);
+                }}
+                title="Doble clic para renombrar esta área"
                 className="inline-block px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white rounded-br"
               >
-                {area.name}
+                {editingAreaId === area.id ? (
+                  <input
+                    autoFocus
+                    value={area.name}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onChange={(e) => updateArea(area.id, { name: e.target.value }, false)}
+                    onBlur={() => setEditingAreaId(null)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === 'Escape') setEditingAreaId(null);
+                    }}
+                    className="bg-black/25 text-white outline-none px-1 rounded w-36 text-[10px] font-bold uppercase"
+                  />
+                ) : (
+                  area.name
+                )}
               </div>
+
+              {/* Tirador de redimensionamiento en la esquina inferior derecha */}
+              <div
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  setDragState({
+                    type: 'areaResize',
+                    id: area.id,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    origW: area.width,
+                    origH: area.height,
+                  });
+                }}
+                title="Arrastra para redimensionar el área"
+                style={{ borderColor: area.color }}
+                className="absolute right-0 bottom-0 w-3.5 h-3.5 cursor-nwse-resize border-r-2 border-b-2 opacity-60 group-hover:opacity-100"
+              />
             </div>
           ))}
 
@@ -605,7 +816,10 @@ export const Canvas: React.FC<CanvasProps> = ({
             const fTable = visibleTables.find((t) => t.id === rel.foreignTableId);
             if (!pTable || !fTable) return null;
 
-            const { startSide, endSide } = getSmartSides(pTable, fTable);
+            const isSelf = pTable.id === fTable.id;
+            const { startSide, endSide } = isSelf
+              ? { startSide: 'right' as AnchorSide, endSide: 'top' as AnchorSide }
+              : getSmartSides(pTable, fTable);
             const start = getTableAnchor(
               pTable,
               rel.primaryColumnId,
@@ -634,12 +848,9 @@ export const Canvas: React.FC<CanvasProps> = ({
                 ? (laneIdx - (siblings.length - 1) / 2) * 16
                 : ((relIndex % 3) - 1) * 6;
 
-            const { d: pathD, midX, midY } = buildOrthogonalPath(
-              start,
-              end,
-              rel.controlOffset,
-              laneShift
-            );
+            const { d: pathD, midX, midY } = isSelf
+              ? buildSelfLoopPath(pTable, start, end, rel.controlOffset, laneShift)
+              : buildOrthogonalPath(start, end, rel.controlOffset, laneShift);
 
             const isSelected = selectedRelId === rel.id;
             const strokeColor = isSelected ? '#2563eb' : rel.color || '#475569';
@@ -906,6 +1117,7 @@ export const Canvas: React.FC<CanvasProps> = ({
               key={table.id}
               data-table-card-id={table.id}
               onMouseDown={(e) => {
+                if (spacePressed || e.button === 1) return;
                 e.stopPropagation();
                 setSelectedTableId(table.id);
                 setSidebarTab('tables');
@@ -939,7 +1151,7 @@ export const Canvas: React.FC<CanvasProps> = ({
                   ))}
                 </div>
               )}
-              {/* Botón + arrastrable para crear relación con otra tabla */}
+              {/* Botón + arrastrable para crear relación (incluye recursiva sobre la misma tabla) */}
               <button
                 type="button"
                 onMouseDown={(e) => {
@@ -955,17 +1167,18 @@ export const Canvas: React.FC<CanvasProps> = ({
                     currY: startY,
                   });
                 }}
-                title="Arrastra este + hacia otra tabla para crear una relación"
+                title="Arrastra este + hacia otra tabla (o sobre esta misma para una relación recursiva)"
                 className="absolute -right-3 top-3 w-5 h-5 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow border border-white dark:border-slate-900 flex items-center justify-center cursor-crosshair z-30 transition-transform hover:scale-110"
               >
                 <Plus className="w-3 h-3" />
               </button>
 
-              {/* Cabecera UML / EA */}
+              {/* Cabecera UML / EA: título matemáticamente centrado + doble clic para editar */}
               <div
                 style={{ borderTopColor: table.color }}
                 onMouseDown={(e) => {
-                  if (table.locked) return;
+                  if (spacePressed || e.button === 1) return;
+                  if (table.locked || editingTableId === table.id) return;
                   e.stopPropagation();
                   setSelectedTableId(table.id);
                   setDragState({
@@ -977,21 +1190,57 @@ export const Canvas: React.FC<CanvasProps> = ({
                     origY: table.y,
                   });
                 }}
-                className={`h-11 px-2.5 border-t-[3px] border-b border-[#d4c8b4] dark:border-slate-700 bg-[#f6ecd9] dark:bg-slate-800/90 flex items-center justify-between ${
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedTableId(table.id);
+                  setPropertiesOpen(true);
+                  setEditingTableId(table.id);
+                  setEditingTableName(table.name);
+                }}
+                title="Doble clic para modificar el nombre y propiedades de la tabla"
+                className={`relative h-11 px-11 border-t-[3px] border-b border-[#d4c8b4] dark:border-slate-700 bg-[#f6ecd9] dark:bg-slate-800/90 flex flex-col items-center justify-center text-center ${
                   table.locked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
                 }`}
               >
-                <div className="min-w-0 flex-1 text-center leading-tight px-2">
-                  <div className="text-[9px] font-mono text-slate-600 dark:text-slate-400">
-                    «table»
-                  </div>
-                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                <div className="text-[9px] font-mono text-slate-600 dark:text-slate-400 leading-none mb-0.5">
+                  «table»
+                </div>
+                {editingTableId === table.id ? (
+                  <input
+                    autoFocus
+                    value={editingTableName}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => {
+                      setEditingTableName(e.target.value);
+                      updateTable(table.id, { name: e.target.value }, false);
+                    }}
+                    onBlur={() => {
+                      const clean = editingTableName.trim() || 'sin_nombre';
+                      updateTable(table.id, { name: clean }, true);
+                      setEditingTableId(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        const clean = editingTableName.trim() || 'sin_nombre';
+                        updateTable(table.id, { name: clean }, true);
+                        setEditingTableId(null);
+                      } else if (e.key === 'Escape') {
+                        setEditingTableId(null);
+                      }
+                    }}
+                    className="w-full text-center text-xs font-bold text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-900 border border-blue-500 rounded px-1 py-0.2 outline-none"
+                  />
+                ) : (
+                  <div className="w-full text-xs font-bold text-slate-900 dark:text-slate-100 truncate leading-tight">
                     {table.name || 'sin_nombre'}
                   </div>
-                </div>
-                <div className="flex items-center gap-0.5 shrink-0">
+                )}
+
+                <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
                   <button
                     onMouseDown={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
                     onClick={() => updateTable(table.id, { locked: !table.locked })}
                     className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                     title={table.locked ? 'Desbloquear posición' : 'Bloquear posición'}
@@ -1004,6 +1253,7 @@ export const Canvas: React.FC<CanvasProps> = ({
                   </button>
                   <button
                     onMouseDown={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
                     onClick={() => updateTable(table.id, { collapsed: !table.collapsed })}
                     className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                     title={table.collapsed ? 'Expandir' : 'Colapsar'}
@@ -1021,8 +1271,16 @@ export const Canvas: React.FC<CanvasProps> = ({
               {!table.collapsed && (
                 <div className="divide-y divide-slate-200/70 dark:divide-slate-800">
                   {table.columns.map((col) => {
-                    const isFk = schema.relationships.some(
+                    const fkRel = schema.relationships.find(
                       (r) => r.foreignTableId === table.id && r.foreignColumnId === col.id
+                    );
+                    const isFk = Boolean(fkRel);
+                    const isFkPk = col.primary && isFk;
+                    const fkTargetTable = fkRel
+                      ? schema.tables.find((t) => t.id === fkRel.primaryTableId)
+                      : undefined;
+                    const fkTargetCol = fkTargetTable?.columns.find(
+                      (c) => c.id === fkRel?.primaryColumnId
                     );
                     const typeDisplay =
                       col.size && SIZED_TYPES.has(col.type.toUpperCase())
@@ -1053,7 +1311,11 @@ export const Canvas: React.FC<CanvasProps> = ({
                           setEditingCol({ tableId: table.id, colId: col.id });
                         }}
                         style={{ height: ROW_HEIGHT }}
-                        title="Doble clic para editar este atributo"
+                        title={
+                          fkRel
+                            ? `FK → ${fkTargetTable?.name || '?'}.${fkTargetCol?.name || '?'} (doble clic para editar)`
+                            : 'Doble clic para editar este atributo'
+                        }
                         className="group relative px-2 flex items-center justify-between text-[11px] hover:bg-blue-50/70 dark:hover:bg-slate-800/70 cursor-pointer"
                       >
                         {/* Puerto izquierdo */}
@@ -1064,14 +1326,39 @@ export const Canvas: React.FC<CanvasProps> = ({
                         />
 
                         <div className="flex items-center gap-1.5 min-w-0">
-                          {col.primary ? (
+                          {isFkPk ? (
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.stopPropagation()}
+                              onDoubleClick={(e) => e.stopPropagation()}
+                              onClick={() =>
+                                updateColumn(table.id, col.id, { primary: false })
+                              }
+                              title={`FKPK → ${fkTargetTable?.name}.${fkTargetCol?.name} (clic para quitar PK y dejar solo FK)`}
+                              className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1 py-0.2 rounded bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-300 border border-violet-300/70 dark:border-violet-800 shrink-0 cursor-pointer hover:brightness-95"
+                            >
+                              <Key className="w-2.5 h-2.5" /> FKPK
+                            </button>
+                          ) : col.primary ? (
                             <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1 py-0.2 rounded bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 shrink-0">
                               <Key className="w-2.5 h-2.5" /> PK
                             </span>
                           ) : isFk ? (
-                            <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1 py-0.2 rounded bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300 shrink-0">
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.stopPropagation()}
+                              onDoubleClick={(e) => e.stopPropagation()}
+                              onClick={() =>
+                                updateColumn(table.id, col.id, {
+                                  primary: true,
+                                  nullable: false,
+                                })
+                              }
+                              title={`FK → ${fkTargetTable?.name}.${fkTargetCol?.name} (clic para seleccionar como FKPK)`}
+                              className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1 py-0.2 rounded bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300 border border-blue-300/60 dark:border-blue-800 shrink-0 cursor-pointer hover:brightness-95"
+                            >
                               <Link2 className="w-2.5 h-2.5" /> FK
-                            </span>
+                            </button>
                           ) : (
                             <span className="w-6 text-center text-[9px] font-mono text-slate-400 shrink-0">
                               {!col.nullable ? 'NN' : '·'}
@@ -1081,7 +1368,9 @@ export const Canvas: React.FC<CanvasProps> = ({
                             className={`truncate ${
                               col.primary
                                 ? 'font-semibold text-slate-900 dark:text-white'
-                                : 'text-slate-800 dark:text-slate-200'
+                                : isFk
+                                  ? 'font-medium text-blue-900 dark:text-blue-200'
+                                  : 'text-slate-800 dark:text-slate-200'
                             }`}
                           >
                             {col.name || 'col'}
@@ -1117,31 +1406,66 @@ export const Canvas: React.FC<CanvasProps> = ({
           );
         })}
 
-        {/* 4. Notas */}
-        {schema.notes.map((note) => (
-          <div
-            key={note.id}
-            onMouseDown={(e) => {
-              e.stopPropagation();
-              setDragState({
-                type: 'note',
-                id: note.id,
-                startX: e.clientX,
-                startY: e.clientY,
-                origX: note.x,
-                origY: note.y,
-              });
-            }}
-            style={{ left: note.x, top: note.y, backgroundColor: note.color }}
-            className="absolute w-52 rounded-sm shadow border border-amber-400/80 p-2.5 text-slate-900 pointer-events-auto cursor-move z-10"
-          >
-            <div className="text-[9px] font-mono text-amber-800/80 mb-0.5">«note»</div>
-            <div className="text-xs font-bold mb-1 truncate">{note.title}</div>
-            <div className="text-[11px] leading-snug whitespace-pre-wrap">
-              {note.content}
+        {/* 4. Notas (doble clic para editar inline) */}
+        {schema.notes.map((note) => {
+          const isEditingNote = editingNoteId === note.id;
+          return (
+            <div
+              key={note.id}
+              onMouseDown={(e) => {
+                if (spacePressed || e.button === 1 || isEditingNote) return;
+                e.stopPropagation();
+                setDragState({
+                  type: 'note',
+                  id: note.id,
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  origX: note.x,
+                  origY: note.y,
+                });
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setEditingNoteId(note.id);
+              }}
+              title="Doble clic para editar nota"
+              style={{ left: note.x, top: note.y, backgroundColor: note.color }}
+              className="absolute w-56 rounded-sm shadow border border-amber-400/80 p-2.5 text-slate-900 pointer-events-auto cursor-move z-10"
+            >
+              <div className="text-[9px] font-mono text-amber-800/80 mb-0.5">«note»</div>
+              {isEditingNote ? (
+                <div onMouseDown={(e) => e.stopPropagation()} className="space-y-1">
+                  <input
+                    autoFocus
+                    value={note.title}
+                    onChange={(e) => updateNote(note.id, { title: e.target.value }, false)}
+                    className="w-full text-xs font-bold bg-white/80 rounded px-1 py-0.5 outline-none border border-amber-500"
+                  />
+                  <textarea
+                    value={note.content}
+                    onChange={(e) => updateNote(note.id, { content: e.target.value }, false)}
+                    rows={3}
+                    className="w-full text-[11px] leading-snug bg-white/80 rounded px-1 py-0.5 outline-none border border-amber-500 resize-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setEditingNoteId(null)}
+                    className="text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-600 text-white cursor-pointer"
+                  >
+                    Listo
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="text-xs font-bold mb-1 truncate">{note.title}</div>
+                  <div className="text-[11px] leading-snug whitespace-pre-wrap">
+                    {note.content}
+                  </div>
+                </>
+              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
 
         {/* 5. Cursores en tiempo real de tus amigos (GPU transform 0-delay) */}
         {remoteCursors.map((cur) => (
@@ -1208,26 +1532,47 @@ export const Canvas: React.FC<CanvasProps> = ({
         <div className="w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5" />
 
         <button
-          onClick={() => setZoom(zoom - 0.15)}
+          onClick={() => zoomAtCenter(zoom - 0.15)}
           className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
-          title="Alejar"
+          title="Alejar (Rueda del mouse hacia abajo)"
         >
           <ZoomOut className="w-4 h-4" />
         </button>
-        <span className="text-xs font-mono font-semibold w-11 text-center text-slate-700 dark:text-slate-200">
-          {Math.round(zoom * 100)}%
-        </span>
+        <input
+          type="range"
+          min={15}
+          max={300}
+          step={5}
+          value={Math.round(zoom * 100)}
+          onChange={(e) => zoomAtCenter(Number(e.target.value) / 100)}
+          title="Desliza para ajustar zoom"
+          className="hidden md:block w-20 accent-blue-600 cursor-pointer"
+        />
         <button
-          onClick={() => setZoom(zoom + 0.15)}
+          onClick={resetView}
+          className="text-xs font-mono font-semibold w-11 text-center text-slate-700 dark:text-slate-200 hover:text-blue-600 cursor-pointer"
+          title="Volver a 100%"
+        >
+          {Math.round(zoom * 100)}%
+        </button>
+        <button
+          onClick={() => zoomAtCenter(zoom + 0.15)}
           className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
-          title="Acercar"
+          title="Acercar (Rueda del mouse hacia arriba)"
         >
           <ZoomIn className="w-4 h-4" />
         </button>
         <button
+          onClick={fitToScreen}
+          className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
+          title="Encuadrar todo el diagrama en pantalla"
+        >
+          <Scan className="w-3.5 h-3.5" />
+        </button>
+        <button
           onClick={resetView}
           className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
-          title="Centrar vista"
+          title="Restablecer vista (100%)"
         >
           <Maximize2 className="w-3.5 h-3.5" />
         </button>

@@ -32,6 +32,14 @@ export const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
 
   if (!table || !col) return null;
 
+  const fkRel = schema.relationships.find(
+    (r) => r.foreignTableId === table.id && r.foreignColumnId === col.id
+  );
+  const fkTargetTable = fkRel
+    ? schema.tables.find((t) => t.id === fkRel.primaryTableId)
+    : undefined;
+  const fkTargetCol = fkTargetTable?.columns.find((c) => c.id === fkRel?.primaryColumnId);
+
   const availableTypes = DIALECT_TYPES[schema.dialect];
   const showSize = SIZED_TYPES.has(type.toUpperCase());
 
@@ -77,6 +85,16 @@ export const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
         </div>
 
         <div className="p-4 space-y-3 text-xs">
+          {fkRel && (
+            <div className="px-2.5 py-1.5 rounded-md bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-[11px] flex items-center justify-between">
+              <span className="font-semibold text-blue-800 dark:text-blue-200">
+                {primary ? 'Clave Foránea + Primaria (FKPK)' : 'Clave Foránea (FK)'}
+              </span>
+              <span className="font-mono text-blue-600 dark:text-blue-400">
+                → {fkTargetTable?.name}.{fkTargetCol?.name}
+              </span>
+            </div>
+          )}
           <div className="grid grid-cols-3 gap-2">
             <div className="col-span-2">
               <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
@@ -134,9 +152,14 @@ export const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
               <input
                 type="checkbox"
                 checked={primary}
-                onChange={(e) => setPrimary(e.target.checked)}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setPrimary(checked);
+                  if (checked) setNullable(false);
+                }}
               />
-              <Key className="w-3.5 h-3.5 text-amber-500" /> Primary Key
+              <Key className="w-3.5 h-3.5 text-amber-500" />{' '}
+              {fkRel ? 'Primary Key (FKPK)' : 'Primary Key'}
             </label>
             <label className="flex items-center gap-1.5 cursor-pointer">
               <input

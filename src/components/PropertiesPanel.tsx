@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Trash2,
   ArrowLeftRight,
@@ -38,6 +38,23 @@ export const PropertiesPanel: React.FC = () => {
     setDialect,
   } = useDiagramStore();
 
+  const [panelWidth, setPanelWidth] = useState(288);
+
+  const startResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = panelWidth;
+    const onMove = (ev: MouseEvent) => {
+      setPanelWidth(Math.min(480, Math.max(220, startW - (ev.clientX - startX))));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
   if (!propertiesOpen) return null;
 
   const selectedRel = schema.relationships.find((r) => r.id === selectedRelId);
@@ -46,7 +63,16 @@ export const PropertiesPanel: React.FC = () => {
     : undefined;
 
   return (
-    <aside className="w-72 shrink-0 border-l border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col h-full select-none z-20">
+    <aside
+      style={{ width: panelWidth }}
+      className="relative shrink-0 border-l border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col h-full select-none z-20"
+    >
+      {/* Tirador para redimensionar cómodamente el panel de propiedades */}
+      <div
+        onMouseDown={startResize}
+        title="Arrastra para redimensionar Properties"
+        className="absolute top-0 left-0 bottom-0 w-1.5 cursor-col-resize hover:bg-blue-500/40 transition-colors z-30"
+      />
       {/* Cabecera estilo EA Properties */}
       <div className="px-3 py-1.5 border-b border-slate-300 dark:border-slate-800 bg-slate-100 dark:bg-slate-950/60 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
         <span className="flex items-center gap-1.5">
@@ -215,46 +241,68 @@ export const PropertiesPanel: React.FC = () => {
               </button>
             </div>
             <div className="p-2 space-y-1.5">
-              {selectedTable.columns.map((col) => (
-                <div
-                  key={col.id}
-                  className="flex items-center gap-1 text-[11px] bg-slate-50 dark:bg-slate-800/40 p-1 rounded border border-slate-200 dark:border-slate-800"
-                >
-                  <button
-                    onClick={() =>
-                      updateColumn(selectedTable.id, col.id, { primary: !col.primary })
-                    }
-                    className={`p-1 rounded cursor-pointer ${
-                      col.primary ? 'text-amber-500' : 'text-slate-400'
-                    }`}
-                    title="Primary Key"
+              {selectedTable.columns.map((col) => {
+                const isFk = schema.relationships.some(
+                  (r) => r.foreignTableId === selectedTable.id && r.foreignColumnId === col.id
+                );
+                const isFkPk = col.primary && isFk;
+                return (
+                  <div
+                    key={col.id}
+                    className="flex items-center gap-1 text-[11px] bg-slate-50 dark:bg-slate-800/40 p-1 rounded border border-slate-200 dark:border-slate-800"
                   >
-                    <Key className="w-3 h-3" />
-                  </button>
-                  <input
-                    value={col.name}
-                    onChange={(e) =>
-                      updateColumn(selectedTable.id, col.id, { name: e.target.value })
-                    }
-                    className="w-24 px-1 py-0.5 bg-transparent border-b border-transparent focus:border-blue-500 outline-none truncate"
-                  />
-                  <TypeCombobox
-                    value={col.type}
-                    options={DIALECT_TYPES[schema.dialect]}
-                    enums={schema.enums.map((e) => e.name)}
-                    onChange={(val) =>
-                      updateColumn(selectedTable.id, col.id, { type: val })
-                    }
-                    className="flex-1 min-w-0"
-                  />
-                  <button
-                    onClick={() => deleteColumn(selectedTable.id, col.id)}
-                    className="p-0.5 text-slate-400 hover:text-red-500 cursor-pointer"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                </div>
-              ))}
+                    <button
+                      onClick={() =>
+                        updateColumn(selectedTable.id, col.id, {
+                          primary: !col.primary,
+                          ...(!col.primary ? { nullable: false } : {}),
+                        })
+                      }
+                      className={`px-1 py-0.5 rounded cursor-pointer text-[9px] font-bold flex items-center gap-0.5 shrink-0 ${
+                        isFkPk
+                          ? 'bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300'
+                          : col.primary
+                            ? 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
+                            : isFk
+                              ? 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300'
+                              : 'text-slate-400 hover:text-slate-600'
+                      }`}
+                      title={
+                        isFkPk
+                          ? 'FKPK (clic para quitar PK y dejar solo FK)'
+                          : isFk
+                            ? 'FK (clic para convertir en FKPK)'
+                            : 'Primary Key'
+                      }
+                    >
+                      <Key className="w-2.5 h-2.5" />
+                      {isFkPk ? 'FKPK' : col.primary ? 'PK' : isFk ? 'FK' : ''}
+                    </button>
+                    <input
+                      value={col.name}
+                      onChange={(e) =>
+                        updateColumn(selectedTable.id, col.id, { name: e.target.value })
+                      }
+                      className="w-20 px-1 py-0.5 bg-transparent border-b border-transparent focus:border-blue-500 outline-none truncate"
+                    />
+                    <TypeCombobox
+                      value={col.type}
+                      options={DIALECT_TYPES[schema.dialect]}
+                      enums={schema.enums.map((e) => e.name)}
+                      onChange={(val) =>
+                        updateColumn(selectedTable.id, col.id, { type: val })
+                      }
+                      className="flex-1 min-w-0"
+                    />
+                    <button
+                      onClick={() => deleteColumn(selectedTable.id, col.id)}
+                      className="p-0.5 text-slate-400 hover:text-red-500 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
 
             <div className="p-3">

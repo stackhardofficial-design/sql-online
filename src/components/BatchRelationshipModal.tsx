@@ -32,7 +32,8 @@ export const BatchRelationshipModal: React.FC<BatchRelationshipModalProps> = ({
   const [targets, setTargets] = useState<Record<string, TargetConfig>>({});
 
   const sourceTable = schema.tables.find((t) => t.id === sourceTableId);
-  const otherTables = schema.tables.filter((t) => t.id !== sourceTableId);
+  // Incluir la propia tabla para permitir relaciones recursivas
+  const targetTables = schema.tables;
 
   const toggleTarget = (tableId: string) => {
     setTargets((prev) => {
@@ -63,7 +64,7 @@ export const BatchRelationshipModal: React.FC<BatchRelationshipModalProps> = ({
     }));
   };
 
-  const selectedList = otherTables.filter((t) => targets[t.id]?.selected);
+  const selectedList = targetTables.filter((t) => targets[t.id]?.selected);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,6 +80,11 @@ export const BatchRelationshipModal: React.FC<BatchRelationshipModalProps> = ({
       const cfg = targets[targetTable.id];
       if (!cfg) continue;
 
+      const isSelf = targetTable.id === sourceTable.id;
+      const targetFkName = isSelf
+        ? `parent_${sourceTable.name.replace(/s$/i, '')}_id`
+        : suggestedFkName;
+
       if (cfg.cardinality === 'many_to_many') {
         const targetPkCol =
           targetTable.columns.find((c) => c.primary) || targetTable.columns[0];
@@ -93,7 +99,9 @@ export const BatchRelationshipModal: React.FC<BatchRelationshipModalProps> = ({
         }
       } else {
         const existingFk = targetTable.columns.find(
-          (c) => c.name.toLowerCase() === suggestedFkName.toLowerCase()
+          (c) =>
+            c.name.toLowerCase() === targetFkName.toLowerCase() &&
+            !(isSelf && c.id === sourcePkCol.id)
         );
         if (existingFk) {
           addRelationship(
@@ -112,7 +120,7 @@ export const BatchRelationshipModal: React.FC<BatchRelationshipModalProps> = ({
             cardinality: cfg.cardinality,
             onDelete: cfg.onDelete,
             onUpdate: 'CASCADE',
-            newForeignColName: suggestedFkName,
+            newForeignColName: targetFkName,
           });
         }
       }
@@ -174,13 +182,14 @@ export const BatchRelationshipModal: React.FC<BatchRelationshipModalProps> = ({
               2. Selecciona las tablas con las que se relaciona y su cardinalidad:
             </label>
 
-            {otherTables.length === 0 ? (
+            {targetTables.length === 0 ? (
               <p className="text-slate-400 py-4 text-center">
-                Necesitas al menos 2 tablas en el diagrama.
+                Necesitas al menos 1 tabla en el diagrama.
               </p>
             ) : (
               <div className="space-y-2">
-                {otherTables.map((t) => {
+                {targetTables.map((t) => {
+                  const isSelf = t.id === sourceTableId;
                   const cfg = targets[t.id];
                   const isSel = Boolean(cfg?.selected);
                   return (
@@ -213,6 +222,11 @@ export const BatchRelationshipModal: React.FC<BatchRelationshipModalProps> = ({
                         <span className="font-bold text-slate-800 dark:text-slate-100">
                           {t.name}
                         </span>
+                        {isSelf && (
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300">
+                            Recursiva
+                          </span>
+                        )}
                       </button>
 
                       {isSel && (

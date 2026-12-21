@@ -397,6 +397,7 @@ interface DiagramStore {
       onUpdate?: ReferentialAction;
       onDelete?: ReferentialAction;
       newForeignColName?: string;
+      makePrimary?: boolean;
     }
   ) => void;
   createManyToManyRelationship: (
@@ -511,7 +512,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
     setSidebarMode: (sidebarMode) => set({ sidebarMode }),
     setSelectedTableId: (selectedTableId) => set({ selectedTableId, selectedRelId: null }),
     setSelectedRelId: (selectedRelId) => set({ selectedRelId }),
-    setZoom: (zoom) => set({ zoom: Math.min(3, Math.max(0.25, zoom)) }),
+    setZoom: (zoom) => set({ zoom: Math.min(3, Math.max(0.15, zoom)) }),
     setPan: (panX, panY) => set({ panX, panY }),
     resetView: () => set({ zoom: 1, panX: 0, panY: 0 }),
     toggleGrid: () => set((s) => ({ showGrid: !s.showGrid })),
@@ -713,16 +714,183 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
       })),
 
     updateColumn: (tableId, colId, patch) =>
-      commit((s) => ({
-        ...s,
-        tables: s.tables.map((t) => {
-          if (t.id !== tableId) return t;
-          return {
-            ...t,
-            columns: t.columns.map((c) => (c.id === colId ? { ...c, ...patch } : c)),
-          };
-        }),
-      })),
+      commit((s) => {
+        const normalizeFkType = (t: string) =>
+          t === 'SERIAL'
+            ? 'INTEGER'
+            : t === 'BIGSERIAL'
+              ? 'BIGINT'
+              : t === 'SMALLSERIAL'
+                ? 'SMALLINT'
+                : t;
+
+        const origTable = s.tables.find((t) => t.id === tableId);
+        const origCol = origTable?.columns.find((c) => c.id === colId);
+        if (!origTable || !origCol) return s;
+
+        let nextTables = s.tables.map((t) =>
+          t.id === tableId
+            ? {
+                ...t,
+                columns: t.columns.map((c) => (c.id === colId ? { ...c, ...patch } : c)),
+              }
+            : t
+        );
+        let nextRels = s.relationships;
+
+        // Propagar cambios de PK (nombre, tipo, tamaño) a tablas intermedias y columnas FK dependientes
+        const typeChanged = patch.type !== undefined && patch.type !== origCol.type;
+        const sizeChanged = patch.size !== undefined && patch.size !== origCol.size;
+        const nameChanged = patch.name !== undefined && patch.name !== origCol.name;
+
+        if (typeChanged || sizeChanged || nameChanged) {
+          const queue: Array<{
+            parentTableId: string;
+            parentColId: string;
+            oldName: string;
+            newName: string;
+            newType: string;
+            newSize?: string;
+          }> = [
+            {
+              parentTableId: tableId,
+              parentColId: colId,
+              oldName: origCol.name,
+              newName: patch.name ?? origCol.name,
+              newType: patch.type ?? origCol.type,
+              newSize: patch.size !== undefined ? patch.size : origCol.size,
+            },
+          ];
+          const visited = new Set<string>([`${tableId}:${colId}`]);
+
+          while (queue.length > 0) {
+            const current = queue.shift()!;
+            const parentTable = nextTables.find((t) => t.id === current.parentTableId);
+            if (!parentTable) continue;
+
+            const dependentRels = nextRels.filter(
+              (r) =>
+                r.primaryTableId === current.parentTableId &&
+                r.primaryColumnId === current.parentColId
+            );
+
+            for (const rel of dependentRels) {
+              const fkKey = `${rel.foreignTableId}:${rel.foreignColumnId}`;
+              if (visited.has(fkKey)) continue;
+              visited.add(fkKey);
+
+              const childTable = nextTables.find((t) => t.id === rel.foreignTableId);
+              const childCol = childTable?.columns.find((c) => c.id === rel.foreignColumnId);
+              if (!childTable || !childCol) continue;
+
+              // Determinar si la tabla hija es intermedia (o columna FKPK)
+              const childFkColIds = new Set(
+                nextRels
+                  .filter((r) => r.foreignTableId === childTable.id)
+                  .map((r) => r.foreignColumnId)
+              );
+              const fkPkCount = childTable.columns.filter(
+                (c) => c.primary && childFkColIds.has(c.id)
+              ).length;
+              const isIntermediateOrFkPk = fkPkCount >= 2 || childCol.primary;
+
+              const fkPatch: Partial<Column> = {};
+              if (typeChanged) fkPatch.type = normalizeFkType(current.newType);
+              if (sizeChanged) fkPatch.size = current.newSize;
+
+              let nextChildColName = childCol.name;
+              if (nameChanged && isIntermediateOrFkPk && rel.primaryTableId !== rel.foreignTableId) {
+                const singularParent = parentTable.name.replace(/s$/i, '');
+                const oldLower = current.oldName.toLowerCase();
+                const childLower = childCol.name.toLowerCase();
+                const parentLower = parentTable.name.toLowerCase();
+                const singularLower = singularParent.toLowerCase();
+
+                const matchesExact = childLower === oldLower;
+                const matchesPrefixed =
+                  childLower === `${parentLower}_${oldLower}` ||
+                  childLower === `${singularLower}_${oldLower}`;
+                const matchesDefaultId =
+                  oldLower === 'id' &&
+                  (childLower === `${parentLower}_id` || childLower === `${singularLower}_id`);
+
+                if (matchesExact || matchesPrefixed || matchesDefaultId) {
+                  const candidateDirect = current.newName;
+                  const candidatePrefixed = `${parentTable.name}_${current.newName}`;
+                  const otherNames = new Set(
+                    childTable.columns
+                      .filter((c) => c.id !== childCol.id)
+                      .map((c) => c.name.toLowerCase())
+                  );
+
+                  if (matchesExact) {
+                    nextChildColName = otherNames.has(candidateDirect.toLowerCase())
+                      ? candidatePrefixed
+                      : candidateDirect;
+                  } else if (
+                    current.newName.toLowerCase().includes(singularLower) ||
+                    current.newName.toLowerCase().includes(parentLower)
+                  ) {
+                    nextChildColName = otherNames.has(candidateDirect.toLowerCase())
+                      ? candidatePrefixed
+                      : candidateDirect;
+                  } else if (matchesDefaultId && current.newName.toLowerCase() !== 'id') {
+                    nextChildColName = otherNames.has(candidateDirect.toLowerCase())
+                      ? candidatePrefixed
+                      : candidateDirect;
+                  } else {
+                    nextChildColName = candidatePrefixed;
+                  }
+
+                  if (nextChildColName !== childCol.name) {
+                    fkPatch.name = nextChildColName;
+                  }
+                }
+              }
+
+              if (Object.keys(fkPatch).length > 0) {
+                const prevChildName = childCol.name;
+                nextTables = nextTables.map((t) =>
+                  t.id === childTable.id
+                    ? {
+                        ...t,
+                        columns: t.columns.map((c) =>
+                          c.id === childCol.id ? { ...c, ...fkPatch } : c
+                        ),
+                      }
+                    : t
+                );
+
+                if (fkPatch.name) {
+                  nextRels = nextRels.map((r) =>
+                    r.id === rel.id && r.name.startsWith('fk_')
+                      ? {
+                          ...r,
+                          name: `fk_${childTable.name}_${fkPatch.name}_${parentTable.name}`,
+                        }
+                      : r
+                  );
+                }
+
+                queue.push({
+                  parentTableId: childTable.id,
+                  parentColId: childCol.id,
+                  oldName: prevChildName,
+                  newName: nextChildColName,
+                  newType: fkPatch.type ?? childCol.type,
+                  newSize: fkPatch.size !== undefined ? fkPatch.size : childCol.size,
+                });
+              }
+            }
+          }
+        }
+
+        return {
+          ...s,
+          tables: nextTables,
+          relationships: nextRels,
+        };
+      }),
 
     deleteColumn: (tableId, colId) =>
       commit((s) => ({
@@ -773,8 +941,8 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
                   ? 'SMALLINT'
                   : pCol.type,
           size: pCol.size,
-          nullable: false,
-          primary: false,
+          nullable: options?.makePrimary ? false : primaryTableId === foreignTableId,
+          primary: Boolean(options?.makePrimary),
           unique: false,
           autoIncrement: false,
         };
@@ -803,13 +971,21 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
 
       commit((s) => ({
         ...s,
-        tables: newColToAdd
-          ? s.tables.map((t) =>
-              t.id === foreignTableId
-                ? { ...t, columns: [...t.columns, newColToAdd] }
-                : t
-            )
-          : s.tables,
+        tables: s.tables.map((t) => {
+          if (t.id !== foreignTableId) return t;
+          if (newColToAdd) {
+            return { ...t, columns: [...t.columns, newColToAdd] };
+          }
+          if (options?.makePrimary) {
+            return {
+              ...t,
+              columns: t.columns.map((c) =>
+                c.id === resolvedForeignColId ? { ...c, primary: true, nullable: false } : c
+              ),
+            };
+          }
+          return t;
+        }),
         relationships: [...s.relationships, rel],
       }));
     },
@@ -833,18 +1009,28 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
               ? 'SMALLINT'
               : t;
 
+      const isSelf = tableA.id === tableB.id;
       const junctionId = `tbl_${uid()}`;
-      const junctionName = `${tableA.name}${tableB.name}`;
+      const junctionName = isSelf ? `${tableA.name}_rel` : `${tableA.name}_${tableB.name}`;
       const fkColAId = `col_${uid()}`;
       const fkColBId = `col_${uid()}`;
-      const fkColAName = `${tableA.name}_id`;
-      const fkColBName = `${tableB.name}_id`;
+      const sameColName = colA.name.toLowerCase() === colB.name.toLowerCase();
+      const fkColAName = isSelf
+        ? `${tableA.name.replace(/s$/i, '')}_origen_${colA.name}`
+        : sameColName || colA.name.toLowerCase() === 'id'
+          ? `${tableA.name}_${colA.name}`
+          : colA.name;
+      const fkColBName = isSelf
+        ? `${tableB.name.replace(/s$/i, '')}_destino_${colB.name}`
+        : sameColName || colB.name.toLowerCase() === 'id'
+          ? `${tableB.name}_${colB.name}`
+          : colB.name;
 
       const junctionTable: Table = {
         id: junctionId,
         name: junctionName,
-        x: Math.round((tableA.x + tableB.x) / 2),
-        y: Math.round((tableA.y + tableB.y) / 2),
+        x: isSelf ? tableA.x + 340 : Math.round((tableA.x + tableB.x) / 2),
+        y: isSelf ? tableA.y : Math.round((tableA.y + tableB.y) / 2),
         color: '#8b5cf6',
         visible: true,
         columns: [
@@ -933,18 +1119,28 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
               ? 'SMALLINT'
               : t;
 
+      const isSelf = tableA.id === tableB.id;
       const junctionId = `tbl_${uid()}`;
-      const junctionName = `${tableA.name}${tableB.name}`;
+      const junctionName = isSelf ? `${tableA.name}_rel` : `${tableA.name}_${tableB.name}`;
       const fkColAId = `col_${uid()}`;
       const fkColBId = `col_${uid()}`;
-      const fkColAName = `${tableA.name}_id`;
-      const fkColBName = `${tableB.name}_id`;
+      const sameColName = colA.name.toLowerCase() === colB.name.toLowerCase();
+      const fkColAName = isSelf
+        ? `${tableA.name.replace(/s$/i, '')}_origen_${colA.name}`
+        : sameColName || colA.name.toLowerCase() === 'id'
+          ? `${tableA.name}_${colA.name}`
+          : colA.name;
+      const fkColBName = isSelf
+        ? `${tableB.name.replace(/s$/i, '')}_destino_${colB.name}`
+        : sameColName || colB.name.toLowerCase() === 'id'
+          ? `${tableB.name}_${colB.name}`
+          : colB.name;
 
       const junctionTable: Table = {
         id: junctionId,
         name: junctionName,
-        x: Math.round((tableA.x + tableB.x) / 2),
-        y: Math.round((tableA.y + tableB.y) / 2),
+        x: isSelf ? tableA.x + 340 : Math.round((tableA.x + tableB.x) / 2),
+        y: isSelf ? tableA.y : Math.round((tableA.y + tableB.y) / 2),
         color: '#8b5cf6',
         visible: true,
         columns: [
