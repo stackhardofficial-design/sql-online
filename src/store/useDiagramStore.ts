@@ -429,6 +429,33 @@ export function normalizeDiagramRelationships(schema: DiagramSchema): DiagramSch
     }
   }
 
+  // Limpiar columnas huérfanas de antiguas FKs (ej. Producto_id / ConfigPrecio_id no nulas sin relación)
+  const tableNamePatterns = new Set<string>();
+  for (const t of nextTables) {
+    const lower = t.name.trim().toLowerCase();
+    if (lower) {
+      tableNamePatterns.add(`${lower}_id`);
+      tableNamePatterns.add(`${lower.replace(/s$/i, '')}_id`);
+    }
+  }
+  for (const t of nextTables) {
+    const filtered = t.columns.filter((c) => {
+      if (c.primary || c.nullable) return true;
+      const cLower = c.name.trim().toLowerCase();
+      if (!tableNamePatterns.has(cLower)) return true;
+      const usedInRel = nextRels.some(
+        (r) =>
+          (r.primaryTableId === t.id && r.primaryColumnId === c.id) ||
+          (r.foreignTableId === t.id && r.foreignColumnId === c.id)
+      );
+      return usedInRel;
+    });
+    if (filtered.length !== t.columns.length) {
+      t.columns = filtered;
+      changed = true;
+    }
+  }
+
   if (!changed) return schema;
   return {
     ...schema,

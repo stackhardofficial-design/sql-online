@@ -3,6 +3,7 @@ import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { Canvas } from './components/Canvas';
 import { PropertiesPanel } from './components/PropertiesPanel';
+import { AiAssistantPanel } from './components/AiAssistantPanel';
 import { ExportModal } from './components/ExportModal';
 import { DatabaseSelectModal } from './components/DatabaseSelectModal';
 import { createSampleSchema, useDiagramStore } from './store/useDiagramStore';
@@ -35,6 +36,7 @@ export function App() {
     sendCursor,
   } = useCollaboration();
   const [exportModal, setExportModal] = useState<'sql' | 'mermaid' | null>(null);
+  const [aiOpen, setAiOpen] = useState(true);
   const [newProjectModal, setNewProjectModal] = useState<boolean>(() => {
     const hasRoom = new URLSearchParams(window.location.search).has('room');
     const hasSaved = Boolean(localStorage.getItem('sql-online-diagram-v1'));
@@ -157,6 +159,8 @@ export function App() {
         myName={identity.name}
         onUpdateName={updateName}
         onShareLink={handleShareLink}
+        aiOpen={aiOpen}
+        onToggleAi={() => setAiOpen((v) => !v)}
       />
 
       <div className="flex-1 flex overflow-hidden relative">
@@ -169,6 +173,7 @@ export function App() {
           onCursorMove={(x, y) => sendCursor(x, y, selectedTableId)}
         />
         <PropertiesPanel />
+        <AiAssistantPanel open={aiOpen} onClose={() => setAiOpen(false)} />
       </div>
 
       {/* Barra de estado inferior estilo Enterprise Architect */}

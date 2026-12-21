@@ -38,6 +38,8 @@ interface NavbarProps {
   myName: string;
   onUpdateName: (name: string) => void;
   onShareLink: () => Promise<void>;
+  aiOpen: boolean;
+  onToggleAi: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -53,6 +55,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   myName,
   onUpdateName,
   onShareLink,
+  aiOpen,
+  onToggleAi,
 }) => {
   const {
     schema,
@@ -171,6 +175,19 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="hidden md:block w-24 text-[11px] px-2 py-0.5 rounded bg-white/15 hover:bg-white/25 text-white placeholder-white/60 border border-white/20 outline-none"
             placeholder="Tu nombre"
           />
+
+          <button
+            onClick={onToggleAi}
+            className={`px-2.5 py-0.5 rounded text-[11px] font-semibold flex items-center gap-1 shadow-xs cursor-pointer transition-colors ${
+              aiOpen
+                ? 'bg-violet-500 hover:bg-violet-600 text-white ring-1 ring-white/40'
+                : 'bg-white/15 hover:bg-white/25 text-white border border-white/20'
+            }`}
+            title="Abrir/cerrar Asistente IA para tu MER"
+          >
+            <Sparkles className="w-3 h-3" />
+            IA
+          </button>
 
           <button
             onClick={handleShareClick}
