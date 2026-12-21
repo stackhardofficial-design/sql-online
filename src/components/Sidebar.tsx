@@ -17,6 +17,7 @@ import {
 import { type SidebarTab, useDiagramStore } from '../store/useDiagramStore';
 import { TypeCombobox } from './TypeCombobox';
 import { ColumnNameInput } from './ColumnNameInput';
+import { TableNameInput } from './TableNameInput';
 import { BatchRelationshipModal } from './BatchRelationshipModal';
 import {
   DIALECT_TYPES,
@@ -238,11 +239,12 @@ export const Sidebar: React.FC = () => {
                           className="w-4 h-4 rounded border-0 cursor-pointer bg-transparent p-0"
                           title="Color de tabla"
                         />
-                        <input
+                        <TableNameInput
+                          tableId={table.id}
                           value={table.name}
-                          onChange={(e) => updateTable(table.id, { name: e.target.value })}
+                          onCommit={(nextName) => updateTable(table.id, { name: nextName })}
                           onFocus={() => setSelectedTableId(table.id)}
-                          className="flex-1 min-w-0 text-xs font-semibold bg-transparent outline-none text-slate-800 dark:text-slate-100"
+                          className="w-full text-xs font-semibold bg-transparent border border-transparent outline-none text-slate-800 dark:text-slate-100"
                           placeholder="nombre_tabla"
                         />
                         <button

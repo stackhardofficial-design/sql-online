@@ -109,6 +109,21 @@ export function findDuplicateColumnName(
   return null;
 }
 
+/**
+ * Comprueba si `candidateName` ya existe como nombre de otra tabla en el diagrama.
+ */
+export function findDuplicateTableName(
+  schema: DiagramSchema,
+  tableId: string,
+  candidateName: string
+): boolean {
+  const clean = candidateName.trim().toLowerCase();
+  if (!clean) return false;
+  return schema.tables.some(
+    (t) => t.id !== tableId && t.name.trim().toLowerCase() === clean
+  );
+}
+
 const PG_TYPES = [
   'BIGINT',
   'BIGSERIAL',

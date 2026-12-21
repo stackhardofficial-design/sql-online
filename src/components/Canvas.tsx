@@ -23,7 +23,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useDiagramStore } from '../store/useDiagramStore';
-import { findForeignKeyInfo, SIZED_TYPES } from '../utils/sqlGenerator';
+import { findDuplicateTableName, findForeignKeyInfo, SIZED_TYPES } from '../utils/sqlGenerator';
 import { RelationshipModal } from './RelationshipModal';
 import { ColumnEditModal } from './ColumnEditModal';
 import type { AnchorPoint, AnchorSide, Table } from '../types/schema';
@@ -1323,31 +1323,58 @@ export const Canvas: React.FC<CanvasProps> = ({
                   «table»
                 </div>
                 {editingTableId === table.id ? (
-                  <input
-                    autoFocus
-                    value={editingTableName}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    onFocus={(e) => e.target.select()}
-                    onChange={(e) => {
-                      setEditingTableName(e.target.value);
-                      updateTable(table.id, { name: e.target.value }, false);
-                    }}
-                    onBlur={() => {
-                      const clean = editingTableName.trim() || 'sin_nombre';
-                      updateTable(table.id, { name: clean }, true);
-                      setEditingTableId(null);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        const clean = editingTableName.trim() || 'sin_nombre';
-                        updateTable(table.id, { name: clean }, true);
-                        setEditingTableId(null);
-                      } else if (e.key === 'Escape') {
-                        setEditingTableId(null);
-                      }
-                    }}
-                    className="w-full text-center text-xs font-bold text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-900 border border-blue-500 rounded px-1 py-0.2 outline-none"
-                  />
+                  (() => {
+                    const isTableNameDup = findDuplicateTableName(
+                      schema,
+                      table.id,
+                      editingTableName
+                    );
+                    return (
+                      <div className="relative w-full">
+                        <input
+                          autoFocus
+                          value={editingTableName}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onFocus={(e) => e.target.select()}
+                          onChange={(e) => {
+                            const next = e.target.value;
+                            setEditingTableName(next);
+                            if (!findDuplicateTableName(schema, table.id, next)) {
+                              updateTable(table.id, { name: next }, false);
+                            }
+                          }}
+                          onBlur={() => {
+                            const clean = editingTableName.trim();
+                            if (clean && !findDuplicateTableName(schema, table.id, clean)) {
+                              updateTable(table.id, { name: clean }, true);
+                            }
+                            setEditingTableId(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              const clean = editingTableName.trim();
+                              if (clean && !findDuplicateTableName(schema, table.id, clean)) {
+                                updateTable(table.id, { name: clean }, true);
+                                setEditingTableId(null);
+                              }
+                            } else if (e.key === 'Escape') {
+                              setEditingTableId(null);
+                            }
+                          }}
+                          className={`w-full text-center text-xs font-bold rounded px-1 py-0.2 outline-none border ${
+                            isTableNameDup
+                              ? 'border-red-500 bg-red-50 dark:bg-red-950 text-red-700 dark:text-red-300 ring-1 ring-red-500/70'
+                              : 'border-blue-500 text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-900'
+                          }`}
+                        />
+                        {isTableNameDup && (
+                          <div className="absolute left-1/2 -translate-x-1/2 -top-8 whitespace-nowrap px-2 py-0.5 rounded bg-red-600 text-white text-[10px] font-semibold shadow-md z-50">
+                            Ya existe una tabla con ese nombre
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()
                 ) : (
                   <div className="w-full text-xs font-bold text-slate-900 dark:text-slate-100 truncate leading-tight">
                     {table.name || 'sin_nombre'}
@@ -1818,6 +1845,7 @@ export const Canvas: React.FC<CanvasProps> = ({
 
       {editingCol && (
         <ColumnEditModal
+          key={`${editingCol.tableId}:${editingCol.colId}`}
           tableId={editingCol.tableId}
           colId={editingCol.colId}
           onClose={() => setEditingCol(null)}

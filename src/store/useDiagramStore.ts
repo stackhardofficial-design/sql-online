@@ -1,5 +1,9 @@
 import { create } from 'zustand';
-import { findDuplicateColumnName, getRelationshipFkInfo } from '../utils/sqlGenerator';
+import {
+  findDuplicateColumnName,
+  findDuplicateTableName,
+  getRelationshipFkInfo,
+} from '../utils/sqlGenerator';
 import type {
   Cardinality,
   Column,
@@ -633,12 +637,20 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
 
     addTable: (x, y) => {
       const id = `tbl_${uid()}`;
-      const count = get().schema.tables.length + 1;
+      const existingNames = new Set(
+        get().schema.tables.map((t) => t.name.trim().toLowerCase())
+      );
+      let count = get().schema.tables.length + 1;
+      let tableName = `table_${count}`;
+      while (existingNames.has(tableName.toLowerCase())) {
+        count += 1;
+        tableName = `table_${count}`;
+      }
       const color = TABLE_COLORS[(count - 1) % TABLE_COLORS.length];
       const dialect = get().schema.dialect;
       const newTable: Table = {
         id,
-        name: `table_${count}`,
+        name: tableName,
         x: x ?? 120 + ((count - 1) % 3) * 310,
         y: y ?? 100 + Math.floor((count - 1) / 3) * 240,
         color,
@@ -663,6 +675,14 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
     updateTable: (id, patch, recordHistory = true) =>
       commit((s) => {
         const prevTable = s.tables.find((t) => t.id === id);
+        if (
+          prevTable &&
+          patch.name !== undefined &&
+          patch.name.trim().toLowerCase() !== prevTable.name.trim().toLowerCase() &&
+          findDuplicateTableName(s, id, patch.name)
+        ) {
+          return s;
+        }
         let nextTables = s.tables.map((t) => (t.id === id ? { ...t, ...patch } : t));
         let nextRels = s.relationships;
 

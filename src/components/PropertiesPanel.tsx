@@ -11,6 +11,7 @@ import { useDiagramStore } from '../store/useDiagramStore';
 import { DIALECT_TYPES, findForeignKeyInfo } from '../utils/sqlGenerator';
 import { TypeCombobox } from './TypeCombobox';
 import { ColumnNameInput } from './ColumnNameInput';
+import { TableNameInput } from './TableNameInput';
 import type { Cardinality, DatabaseDialect, ReferentialAction } from '../types/schema';
 
 const ACTIONS: ReferentialAction[] = [
@@ -190,11 +191,14 @@ export const PropertiesPanel: React.FC = () => {
             </div>
             <div className="grid grid-cols-5 items-center px-3 py-1.5 gap-2">
               <span className="col-span-2 text-[11px] text-slate-500">Name</span>
-              <input
-                value={selectedTable.name}
-                onChange={(e) => updateTable(selectedTable.id, { name: e.target.value })}
-                className="col-span-3 px-1.5 py-0.5 text-[11px] font-semibold border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-800 outline-none focus:border-blue-500"
-              />
+              <div className="col-span-3">
+                <TableNameInput
+                  tableId={selectedTable.id}
+                  value={selectedTable.name}
+                  onCommit={(nextName) => updateTable(selectedTable.id, { name: nextName })}
+                  className="w-full px-1.5 py-0.5 text-[11px] font-semibold border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-800 outline-none focus:border-blue-500"
+                />
+              </div>
             </div>
             <div className="grid grid-cols-5 items-center px-3 py-1.5 gap-2">
               <span className="col-span-2 text-[11px] text-slate-500">Stereotype</span>
