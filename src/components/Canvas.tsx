@@ -1107,22 +1107,29 @@ export const Canvas: React.FC<CanvasProps> = ({
             const isSelected = selectedRelId === rel.id;
             const strokeColor = isSelected ? '#2563eb' : rel.color || '#475569';
 
-            const leftLabel = rel.cardinality === 'many_to_one' ? '0..*' : '1';
+            const leftLabel =
+              rel.startLabel?.trim() || (rel.cardinality === 'many_to_one' ? '0..*' : '1');
             const rightLabel =
-              rel.cardinality === 'one_to_one'
+              rel.endLabel?.trim() ||
+              (rel.cardinality === 'one_to_one'
                 ? '1'
                 : rel.cardinality === 'one_to_many'
                   ? '0..*'
-                  : '1';
+                  : '1');
+            const leftBadgeW = Math.max(26, Math.round(leftLabel.length * 6.5 + 10));
+            const rightBadgeW = Math.max(26, Math.round(rightLabel.length * 6.5 + 10));
+            const relDisplayName = rel.name?.trim() || '';
+            const relNameW = Math.max(44, Math.round(relDisplayName.length * 6 + 14));
 
-            const badgeOffset = (side: AnchorSide) => {
-              if (side === 'right') return { dx: 16, dy: -12 };
-              if (side === 'left') return { dx: -16, dy: -12 };
-              if (side === 'top') return { dx: 14, dy: -14 };
-              return { dx: 14, dy: 14 };
+            const badgeOffset = (side: AnchorSide, bw: number) => {
+              const half = Math.round(bw / 2) + 4;
+              if (side === 'right') return { dx: half, dy: -12 };
+              if (side === 'left') return { dx: -half, dy: -12 };
+              if (side === 'top') return { dx: half, dy: -14 };
+              return { dx: half, dy: 14 };
             };
-            const bStart = badgeOffset(start.side);
-            const bEnd = badgeOffset(end.side);
+            const bStart = badgeOffset(start.side, leftBadgeW);
+            const bEnd = badgeOffset(end.side, rightBadgeW);
 
             return (
               <g
@@ -1159,6 +1166,31 @@ export const Canvas: React.FC<CanvasProps> = ({
                   strokeLinejoin="round"
                 />
 
+                {/* Etiqueta opcional con el nombre de la relación en el centro */}
+                {relDisplayName && (
+                  <g transform={`translate(${midX}, ${midY - 12})`}>
+                    <rect
+                      x={-relNameW / 2}
+                      y={-9}
+                      width={relNameW}
+                      height={18}
+                      rx={4}
+                      fill={theme === 'dark' ? '#0f172a' : '#ffffff'}
+                      stroke={isSelected ? '#2563eb' : '#cbd5e1'}
+                      strokeWidth={1}
+                    />
+                    <text
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fontSize={9.5}
+                      fontWeight={600}
+                      fill={theme === 'dark' ? '#e2e8f0' : '#334155'}
+                    >
+                      {relDisplayName}
+                    </text>
+                  </g>
+                )}
+
                 {showCardinality && (
                   <>
                     <g
@@ -1182,9 +1214,9 @@ export const Canvas: React.FC<CanvasProps> = ({
                     >
                       <title>Arrastra este cuadradito por los bordes de la tabla para acomodar de dónde parte (doble clic resetea)</title>
                       <rect
-                        x={-13}
+                        x={-leftBadgeW / 2}
                         y={-9}
-                        width={26}
+                        width={leftBadgeW}
                         height={18}
                         rx={3}
                         fill={theme === 'dark' ? '#0f172a' : '#fdf8ee'}
@@ -1222,9 +1254,9 @@ export const Canvas: React.FC<CanvasProps> = ({
                     >
                       <title>Arrastra este cuadradito por los bordes de la tabla para acomodar a dónde llega (doble clic resetea)</title>
                       <rect
-                        x={-13}
+                        x={-rightBadgeW / 2}
                         y={-9}
-                        width={26}
+                        width={rightBadgeW}
                         height={18}
                         rx={3}
                         fill={theme === 'dark' ? '#0f172a' : '#fdf8ee'}

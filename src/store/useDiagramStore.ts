@@ -602,7 +602,10 @@ interface DiagramStore {
     foreignTableId: string,
     foreignColumnId: string,
     options?: {
+      name?: string;
       cardinality?: Cardinality;
+      startLabel?: string;
+      endLabel?: string;
       onUpdate?: ReferentialAction;
       onDelete?: ReferentialAction;
       newForeignColName?: string;
@@ -893,7 +896,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
                     : t
                 );
                 nextRels = nextRels.map((r) =>
-                  r.id === rel.id && r.name.startsWith('fk_')
+                  r.id === rel.id && r.name?.startsWith('fk_')
                     ? { ...r, name: `fk_${childTable.name}_${updatedFkName}_${newName}` }
                     : r
                 );
@@ -1121,7 +1124,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
 
                 if (fkPatch.name) {
                   nextRels = nextRels.map((r) =>
-                    r.id === rel.id && r.name.startsWith('fk_')
+                    r.id === rel.id && r.name?.startsWith('fk_')
                       ? {
                           ...r,
                           name: `fk_${childTable.name}_${fkPatch.name}_${parentTable.name}`,
@@ -1221,8 +1224,6 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
       if (!pCol) return;
 
       let resolvedForeignColId = effForeignColId;
-      let resolvedForeignColName =
-        fTable.columns.find((c) => c.id === effForeignColId)?.name || 'fk_col';
       let newColToAdd: Column | null = null;
 
       if (effNewFkName) {
@@ -1234,7 +1235,6 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
             : effNewFkName;
         const colId = `col_${uid()}`;
         resolvedForeignColId = colId;
-        resolvedForeignColName = cleanFkName;
         newColToAdd = {
           id: colId,
           name: cleanFkName,
@@ -1258,12 +1258,20 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
 
       const rel: Relationship = {
         id: `rel_${uid()}`,
-        name: `fk_${fTable.name}_${resolvedForeignColName}_${pTable.name}`,
+        name: options?.name?.trim() || undefined,
         primaryTableId: effPrimaryTableId,
         primaryColumnId: effPrimaryColId,
         foreignTableId: effForeignTableId,
         foreignColumnId: resolvedForeignColId,
         cardinality: effCard,
+        startLabel:
+          requestedCard === 'many_to_one' && primaryTableId !== foreignTableId
+            ? options?.endLabel?.trim() || undefined
+            : options?.startLabel?.trim() || undefined,
+        endLabel:
+          requestedCard === 'many_to_one' && primaryTableId !== foreignTableId
+            ? options?.startLabel?.trim() || undefined
+            : options?.endLabel?.trim() || undefined,
         onUpdate: options?.onUpdate ?? 'CASCADE',
         onDelete: options?.onDelete ?? 'CASCADE',
       };
@@ -1361,7 +1369,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
 
       const relA: Relationship = {
         id: `rel_${uid()}`,
-        name: `fk_${junctionName}_${fkColAName}_${tableA.name}`,
+        name: undefined,
         primaryTableId: tableA.id,
         primaryColumnId: colA.id,
         foreignTableId: junctionId,
@@ -1373,7 +1381,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
 
       const relB: Relationship = {
         id: `rel_${uid()}`,
-        name: `fk_${junctionName}_${fkColBName}_${tableB.name}`,
+        name: undefined,
         primaryTableId: tableB.id,
         primaryColumnId: colB.id,
         foreignTableId: junctionId,
@@ -1471,7 +1479,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
 
       const relA: Relationship = {
         id: `rel_${uid()}`,
-        name: `fk_${junctionName}_${fkColAName}_${tableA.name}`,
+        name: undefined,
         primaryTableId: tableA.id,
         primaryColumnId: colA.id,
         foreignTableId: junctionId,
@@ -1483,7 +1491,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
 
       const relB: Relationship = {
         id: `rel_${uid()}`,
-        name: `fk_${junctionName}_${fkColBName}_${tableB.name}`,
+        name: undefined,
         primaryTableId: tableB.id,
         primaryColumnId: colB.id,
         foreignTableId: junctionId,
@@ -1719,7 +1727,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => {
           if (!exists) {
             newRels.push({
               id: `rel_${uid()}`,
-              name: `fk_${fTable.name}_${fCol.name}_${pTable.name}`,
+              name: undefined,
               primaryTableId: pTable.id,
               primaryColumnId: pCol.id,
               foreignTableId: fTable.id,

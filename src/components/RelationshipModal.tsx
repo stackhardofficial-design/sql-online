@@ -67,6 +67,8 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
     : existingFkCol;
 
   const [relName, setRelName] = useState(existingRel?.name || '');
+  const [startLabel, setStartLabel] = useState(existingRel?.startLabel || '');
+  const [endLabel, setEndLabel] = useState(existingRel?.endLabel || '');
   const [primaryColId, setPrimaryColId] = useState(defaultPrimaryCol);
   const [targetPkColId, setTargetPkColId] = useState(defaultTargetPkCol);
   const [foreignMode, setForeignMode] = useState<'new' | string>(
@@ -118,7 +120,9 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
         );
       } else if (isOneToOne) {
         updateRelationship(existingRel.id, {
-          name: relName.trim() || existingRel.name,
+          name: relName.trim() || undefined,
+          startLabel: startLabel.trim() || undefined,
+          endLabel: endLabel.trim() || undefined,
           primaryColumnId: primaryColId,
           cardinality: 'one_to_one',
           onDelete,
@@ -128,7 +132,9 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
         const resolvedForeignColId =
           foreignMode === 'new' ? existingRel.foreignColumnId : foreignMode;
         updateRelationship(existingRel.id, {
-          name: relName.trim() || existingRel.name,
+          name: relName.trim() || undefined,
+          startLabel: startLabel.trim() || undefined,
+          endLabel: endLabel.trim() || undefined,
           primaryColumnId: primaryColId,
           foreignColumnId: resolvedForeignColId,
           cardinality,
@@ -158,6 +164,9 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
       const targetCol = targetPkColId || toTable.columns[0]?.id || '';
       if (!targetCol) return;
       addRelationship(fromTable.id, primaryColId, toTable.id, targetCol, {
+        name: relName.trim() || undefined,
+        startLabel: startLabel.trim() || undefined,
+        endLabel: endLabel.trim() || undefined,
         cardinality: 'one_to_one',
         onDelete,
         onUpdate,
@@ -169,6 +178,9 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
     if (foreignMode === 'new') {
       const cleanName = newColName.trim() || suggestedFkName;
       addRelationship(fromTable.id, primaryColId, toTable.id, '', {
+        name: relName.trim() || undefined,
+        startLabel: startLabel.trim() || undefined,
+        endLabel: endLabel.trim() || undefined,
         cardinality,
         onDelete,
         onUpdate,
@@ -177,6 +189,9 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
       });
     } else {
       addRelationship(fromTable.id, primaryColId, toTable.id, foreignMode, {
+        name: relName.trim() || undefined,
+        startLabel: startLabel.trim() || undefined,
+        endLabel: endLabel.trim() || undefined,
         cardinality,
         onDelete,
         onUpdate,
@@ -237,14 +252,15 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
             </span>
           </div>
 
-          {existingRel && !isManyToMany && (
+          {!isManyToMany && (
             <div>
               <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
-                Nombre de la restricción (FK)
+                Nombre de la relación (opcional)
               </label>
               <input
                 value={relName}
                 onChange={(e) => setRelName(e.target.value)}
+                placeholder="Vacío por defecto (ej. contiene, pertenece_a)"
                 className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 outline-none focus:border-blue-500 font-mono"
               />
             </div>
@@ -426,6 +442,52 @@ export const RelationshipModal: React.FC<RelationshipModalProps> = ({
               </select>
             </div>
           </div>
+
+          {/* Etiquetas de cardinalidad personalizadas (ej. 1 - 1..* o 1 - 1..3) */}
+          {!isManyToMany && (
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                  Cardinalidad en <span className="font-bold">{fromTable.name}</span>
+                </label>
+                <input
+                  list="card-presets"
+                  value={startLabel}
+                  onChange={(e) => setStartLabel(e.target.value)}
+                  placeholder={cardinality === 'many_to_one' ? '0..*' : '1'}
+                  className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 outline-none focus:border-blue-500 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-600 dark:text-slate-300 mb-1">
+                  Cardinalidad en <span className="font-bold">{toTable.name}</span>
+                </label>
+                <input
+                  list="card-presets"
+                  value={endLabel}
+                  onChange={(e) => setEndLabel(e.target.value)}
+                  placeholder={
+                    cardinality === 'one_to_one'
+                      ? '1'
+                      : cardinality === 'one_to_many'
+                        ? '0..*'
+                        : '1'
+                  }
+                  className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 outline-none focus:border-blue-500 font-mono"
+                />
+              </div>
+              <datalist id="card-presets">
+                <option value="1" />
+                <option value="0..1" />
+                <option value="0..*" />
+                <option value="1..*" />
+                <option value="1..3" />
+                <option value="0..N" />
+                <option value="1..N" />
+                <option value="*" />
+              </datalist>
+            </div>
+          )}
         </div>
 
         <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">

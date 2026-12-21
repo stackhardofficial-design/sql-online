@@ -529,9 +529,14 @@ export const Sidebar: React.FC = () => {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <input
-                        value={rel.name}
-                        onChange={(e) => updateRelationship(rel.id, { name: e.target.value })}
-                        className="flex-1 font-semibold bg-transparent outline-none text-slate-800 dark:text-slate-100"
+                        value={rel.name || ''}
+                        onChange={(e) =>
+                          updateRelationship(rel.id, {
+                            name: e.target.value.trim() ? e.target.value : undefined,
+                          })
+                        }
+                        placeholder="Nombre de relación (opcional)"
+                        className="flex-1 font-semibold bg-transparent outline-none text-slate-800 dark:text-slate-100 placeholder:font-normal placeholder:text-slate-400"
                       />
                       <button
                         onClick={() => swapRelationship(rel.id)}
@@ -609,6 +614,40 @@ export const Sidebar: React.FC = () => {
                             </option>
                           ))}
                         </select>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                      <div>
+                        <label className="text-slate-400 block">Etiqueta origen</label>
+                        <input
+                          value={rel.startLabel || ''}
+                          onChange={(e) =>
+                            updateRelationship(rel.id, {
+                              startLabel: e.target.value.trim() ? e.target.value : undefined,
+                            })
+                          }
+                          placeholder={rel.cardinality === 'many_to_one' ? '0..*' : '1'}
+                          className="w-full px-1.5 py-0.5 font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 outline-none focus:border-blue-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-slate-400 block">Etiqueta destino</label>
+                        <input
+                          value={rel.endLabel || ''}
+                          onChange={(e) =>
+                            updateRelationship(rel.id, {
+                              endLabel: e.target.value.trim() ? e.target.value : undefined,
+                            })
+                          }
+                          placeholder={
+                            rel.cardinality === 'one_to_one'
+                              ? '1'
+                              : rel.cardinality === 'one_to_many'
+                                ? '0..*'
+                                : '1'
+                          }
+                          className="w-full px-1.5 py-0.5 font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 outline-none focus:border-blue-500"
+                        />
                       </div>
                     </div>
                   </div>

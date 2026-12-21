@@ -108,8 +108,13 @@ export const PropertiesPanel: React.FC = () => {
             <div className="grid grid-cols-5 items-center px-3 py-1.5 gap-2">
               <span className="col-span-2 text-[11px] text-slate-500">Name</span>
               <input
-                value={selectedRel.name}
-                onChange={(e) => updateRelationship(selectedRel.id, { name: e.target.value })}
+                value={selectedRel.name || ''}
+                onChange={(e) =>
+                  updateRelationship(selectedRel.id, {
+                    name: e.target.value.trim() ? e.target.value : undefined,
+                  })
+                }
+                placeholder="(sin nombre)"
                 className="col-span-3 px-1.5 py-0.5 text-[11px] border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-800 outline-none focus:border-blue-500"
               />
             </div>
@@ -128,6 +133,40 @@ export const PropertiesPanel: React.FC = () => {
                 <option value="one_to_one">1 : 1</option>
                 <option value="many_to_one">N : 1</option>
               </select>
+            </div>
+            <div className="grid grid-cols-5 items-center px-3 py-1.5 gap-2">
+              <span className="col-span-2 text-[11px] text-slate-500">Etiquetas</span>
+              <div className="col-span-3 flex items-center gap-1">
+                <input
+                  value={selectedRel.startLabel || ''}
+                  onChange={(e) =>
+                    updateRelationship(selectedRel.id, {
+                      startLabel: e.target.value.trim() ? e.target.value : undefined,
+                    })
+                  }
+                  placeholder={selectedRel.cardinality === 'many_to_one' ? '0..*' : '1'}
+                  title="Etiqueta origen (ej. 1, 0..1, 1..*)"
+                  className="w-1/2 px-1.5 py-0.5 text-[11px] font-mono text-center border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-800 outline-none focus:border-blue-500"
+                />
+                <span className="text-slate-400">—</span>
+                <input
+                  value={selectedRel.endLabel || ''}
+                  onChange={(e) =>
+                    updateRelationship(selectedRel.id, {
+                      endLabel: e.target.value.trim() ? e.target.value : undefined,
+                    })
+                  }
+                  placeholder={
+                    selectedRel.cardinality === 'one_to_one'
+                      ? '1'
+                      : selectedRel.cardinality === 'one_to_many'
+                        ? '0..*'
+                        : '1'
+                  }
+                  title="Etiqueta destino (ej. 1..*, 1..3, 0..*)"
+                  className="w-1/2 px-1.5 py-0.5 text-[11px] font-mono text-center border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-800 outline-none focus:border-blue-500"
+                />
+              </div>
             </div>
             <div className="grid grid-cols-5 items-center px-3 py-1.5 gap-2">
               <span className="col-span-2 text-[11px] text-slate-500">On Delete</span>

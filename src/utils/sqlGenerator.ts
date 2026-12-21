@@ -139,57 +139,108 @@ const PG_COMMON = [
   'DECIMAL',
   'NUMERIC',
   'DATE',
-  'TIMESTAMP',
   'TIMESTAMPTZ',
+  'TIMESTAMP',
   'UUID',
   'JSONB',
-  'FLOAT',
   'SERIAL',
   'BIGSERIAL',
-  'CHAR',
   'SMALLINT',
+  'CHAR',
+  'REAL',
+  'DOUBLE PRECISION',
   'TIME',
+  'TIMETZ',
+  'INTERVAL',
   'JSON',
+  'BYTEA',
+  'SMALLSERIAL',
+  'MONEY',
 ];
 
 const PG_ALL = [
-  'BIGINT',
-  'BIGSERIAL',
-  'BIT',
-  'BOOLEAN',
-  'BYTEA',
-  'CHAR',
-  'CIDR',
-  'DATE',
-  'DECIMAL',
-  'DOUBLE PRECISION',
-  'FLOAT',
-  'INET',
-  'INT',
-  'INTEGER',
-  'INTERVAL',
-  'JSON',
-  'JSONB',
-  'MACADDR',
-  'MONEY',
-  'NUMERIC',
-  'POINT',
-  'REAL',
-  'SERIAL',
+  // 1. Numéricos
   'SMALLINT',
+  'INTEGER',
+  'BIGINT',
+  'DECIMAL',
+  'NUMERIC',
+  'REAL',
+  'DOUBLE PRECISION',
   'SMALLSERIAL',
-  'STRING',
+  'SERIAL',
+  'BIGSERIAL',
+  // 2. Monetarios
+  'MONEY',
+  // 3. Caracteres (Texto)
+  'VARCHAR',
+  'CHAR',
   'TEXT',
+  // 4. Fecha y Hora
+  'DATE',
   'TIME',
+  'TIMETZ',
   'TIMESTAMP',
   'TIMESTAMPTZ',
-  'TIMETZ',
-  'TSVECTOR',
-  'UUID',
-  'VARBIT',
-  'VARCHAR',
-  'VECTOR',
+  'INTERVAL',
+  // 5. Booleanos
+  'BOOLEAN',
+  // 6. JSON y XML
+  'JSON',
+  'JSONB',
   'XML',
+  // 7. Identificadores y Binarios
+  'UUID',
+  'BYTEA',
+  // 8. Direcciones de Red
+  'INET',
+  'CIDR',
+  'MACADDR',
+  'MACADDR8',
+  // 9. Geométricos (2D)
+  'POINT',
+  'LINE',
+  'LSEG',
+  'BOX',
+  'PATH',
+  'POLYGON',
+  'CIRCLE',
+  // 10. Cadenas de Bits
+  'BIT',
+  'BIT VARYING',
+  'VARBIT',
+  // 11. Búsqueda de Texto Completo (Full-Text Search)
+  'TSVECTOR',
+  'TSQUERY',
+  // 12. Rangos y Multiranges
+  'INT4RANGE',
+  'INT8RANGE',
+  'NUMRANGE',
+  'TSRANGE',
+  'TSTZRANGE',
+  'DATERANGE',
+  'INT4MULTIRANGE',
+  'INT8MULTIRANGE',
+  'NUMMULTIRANGE',
+  'TSMULTIRANGE',
+  'TSTZMULTIRANGE',
+  'DATEMULTIRANGE',
+  // 13. Estructurados y Personalizados
+  'TEXT[]',
+  'INTEGER[]',
+  'BIGINT[]',
+  'VARCHAR[]',
+  'UUID[]',
+  'JSONB[]',
+  'ENUM',
+  'COMPOSITE',
+  'DOMAIN',
+  // 14. Tipos Internos y de Sistema
+  'OID',
+  'REGCLASS',
+  'REGTYPE',
+  'PG_LSN',
+  'PG_SNAPSHOT',
 ];
 
 const PG_TYPES = buildOrderedTypes(PG_COMMON, PG_ALL);
@@ -320,6 +371,7 @@ export const SIZED_TYPES = new Set([
   'DECIMAL',
   'NUMERIC',
   'BIT',
+  'BIT VARYING',
   'VARBIT',
   'BINARY',
   'VARBINARY',
@@ -463,7 +515,11 @@ export function generateSQL(schema: DiagramSchema): string {
       const fCol = fTable?.columns.find((c) => c.id === fkInfo.fkColumnId);
       if (!pTable || !fTable || !pCol || !fCol) continue;
 
-      const cName = quoteId(rel.name || `fk_${fTable.name}_${fCol.name}`, dialect);
+      const customName = rel.name?.trim();
+      const cName = quoteId(
+        customName || `fk_${fTable.name}_${fCol.name}_${pTable.name}`,
+        dialect
+      );
       lines.push(
         `ALTER TABLE ${quoteId(fTable.name, dialect)} ADD CONSTRAINT ${cName} FOREIGN KEY (${quoteId(fCol.name, dialect)}) REFERENCES ${quoteId(pTable.name, dialect)} (${quoteId(pCol.name, dialect)}) ON UPDATE ${rel.onUpdate} ON DELETE ${rel.onDelete};`
       );
@@ -559,7 +615,12 @@ export function generateMermaid(schema: DiagramSchema): string {
           : rel.cardinality === 'many_to_many'
             ? '}o--o{'
             : '}o--||';
-    lines.push(`  ${pTable.name} ${sym} ${fTable.name} : "${rel.name || 'rel'}"`);
+    const relLabel =
+      rel.name?.trim() ||
+      (rel.startLabel || rel.endLabel
+        ? `${rel.startLabel || '1'}..${rel.endLabel || '0..*'}`
+        : '');
+    lines.push(`  ${pTable.name} ${sym} ${fTable.name} : "${relLabel}"`);
   }
   return lines.join('\n');
 }

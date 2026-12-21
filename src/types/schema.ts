@@ -45,12 +45,14 @@ export interface AnchorPoint {
 
 export interface Relationship {
   id: string;
-  name: string;
+  name?: string;
   primaryTableId: string;
   primaryColumnId: string;
   foreignTableId: string;
   foreignColumnId: string;
   cardinality: Cardinality;
+  startLabel?: string;
+  endLabel?: string;
   onUpdate: ReferentialAction;
   onDelete: ReferentialAction;
   color?: string;
