@@ -51,8 +51,17 @@ function getSmartSides(pTable: Table, fTable: Table): {
   const dx = fCx - pCx;
   const dy = fCy - pCy;
 
-  // Si están mayormente alineadas verticalmente (una arriba de la otra), usar top/bottom
-  if (Math.abs(dy) > Math.abs(dx) * 1.15 && Math.abs(dx) < TABLE_WIDTH * 0.9) {
+  const horizGap = Math.max(0, Math.abs(dx) - TABLE_WIDTH);
+  const vertGap = Math.max(0, Math.abs(dy) - (getTableHeight(pTable) + getTableHeight(fTable)) / 2);
+
+  // Usar conexión vertical (top/bottom) siempre que las tablas estén más cerca o alineadas verticalmente
+  if (vertGap > 24 && (Math.abs(dx) < TABLE_WIDTH * 0.95 || Math.abs(dy) > Math.abs(dx) * 0.72)) {
+    return dy >= 0
+      ? { startSide: 'bottom', endSide: 'top' }
+      : { startSide: 'top', endSide: 'bottom' };
+  }
+
+  if (horizGap === 0 && vertGap > 0) {
     return dy >= 0
       ? { startSide: 'bottom', endSide: 'top' }
       : { startSide: 'top', endSide: 'bottom' };
@@ -149,6 +158,14 @@ function buildOrthogonalPath(
     );
   };
 
+  const vertHitsObstacle = (y1: number, y2: number, x: number) => {
+    const lo = Math.min(y1, y2);
+    const hi = Math.max(y1, y2);
+    return obstacles.filter(
+      (o) => x >= o.x - 12 && x <= o.x + o.w + 12 && hi >= o.y - 8 && lo <= o.y + o.h + 8
+    );
+  };
+
   const sHoriz = start.side === 'left' || start.side === 'right';
   const eHoriz = end.side === 'left' || end.side === 'right';
 
@@ -239,6 +256,26 @@ function buildOrthogonalPath(
     const facingUp = start.side === 'top' && end.side === 'bottom' && end.y < start.y - 4;
 
     if (facingDown || facingUp) {
+      // Si el tramo recto vertical choca contra alguna tabla intermedia, rodearla limpiamente por izquierda o derecha
+      if (Math.abs(ox) < 4 && obstacles.length > 0) {
+        const sOut = start.side === 'bottom' ? start.y + 30 : start.y - 30;
+        const eIn = end.side === 'top' ? end.y - 30 : end.y + 30;
+        const blockers = [
+          ...vertHitsObstacle(sOut, eIn, start.x),
+          ...vertHitsObstacle(sOut, eIn, end.x),
+        ];
+        if (blockers.length > 0) {
+          const minLeft = Math.min(...blockers.map((b) => b.x));
+          const maxRight = Math.max(...blockers.map((b) => b.x + b.w));
+          const avgX = (start.x + end.x) / 2;
+          const detourLeft = minLeft - 42 - Math.abs(laneShift);
+          const detourRight = maxRight + 42 + Math.abs(laneShift);
+          const channelX =
+            Math.abs(avgX - detourLeft) <= Math.abs(detourRight - avgX) ? detourLeft : detourRight;
+          const d = `M ${start.x} ${start.y} L ${start.x} ${sOut} L ${channelX} ${sOut} L ${channelX} ${eIn} L ${end.x} ${eIn} L ${end.x} ${end.y}`;
+          return { d, midX: channelX, midY: (sOut + eIn) / 2 };
+        }
+      }
       const gap = Math.abs(end.y - start.y);
       const safeShift = gap > 30 ? laneShift : 0;
       if (Math.abs(ox) >= 4) {
